@@ -1,0 +1,87 @@
+export const ru = (navigator.language || '').toLowerCase().startsWith('ru');
+document.documentElement.lang = ru ? 'ru' : 'en';
+
+const plural = (n, a, b, c) => n % 10 == 1 && n % 100 != 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c;
+
+export const T = ru ? {
+  lead: 'Номер машины — это чат. Введите номер, чтобы читать и писать.',
+  hint: 'Слитно: буквы, потом цифры', subs: 'Мои подписки', recent: 'Сейчас пишут', none: 'Пока никто ничего не написал. Будьте первым.',
+  ago: s => s < 10 ? 'только что' : s < 60 ? s + ' сек назад' : s < 3600 ? Math.floor(s / 60) + ' мин назад' : s < 86400 ? Math.floor(s / 3600) + ' ч назад' : Math.floor(s / 86400) + ' дн назад',
+  msgs: n => n + ' ' + plural(n, 'сообщение', 'сообщения', 'сообщений'),
+  followers: n => n + ' ' + plural(n, 'подписчик', 'подписчика', 'подписчиков'),
+  sub: 'Подписаться', subbed: 'Вы подписаны', back: 'Назад', writeTo: 'Вы пишете машине', chatOf: 'Чат машины',
+  ph: 'Написать машине…', anon: 'Аноним', you: 'Вы', report: 'Пожаловаться', sure: 'Точно?', reported: 'Жалоба отправлена', del: 'Удалить',
+  older: 'Показать ранние', bad: 'Номер: буквы и цифры, например A12345', slow: 'Слишком часто, подождите пару секунд', long: 'Не больше 160 символов',
+  err: 'Не получилось, попробуйте ещё раз', recog: 'Распознаю номер…', recogOk: 'Номер определён, проверьте его', recogNo: 'Номер не виден, введите вручную',
+  mic: 'Нет доступа к микрофону', cancel: 'Отмена', send: 'Отправить', yest: 'вчера',
+  empty: 'Здесь пока тихо', emptySub: 'Напишите первое сообщение этой машине.',
+  newFor: p => 'Новое сообщение для ' + p, subOn: 'Подписка оформлена. Пока приложение открыто, новые сообщения придут со звуком.',
+  note: 'Без регистрации. Все сообщения анонимные и видны всем, кто откроет номер. Сообщения с тремя жалобами скрываются.',
+} : {
+  lead: 'A plate number is a chat. Enter one to read and write.',
+  hint: 'No spaces: letters, then digits', subs: 'My subscriptions', recent: 'Latest activity', none: 'Nothing here yet. Be the first.',
+  ago: s => s < 10 ? 'just now' : s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : s < 86400 ? Math.floor(s / 3600) + 'h ago' : Math.floor(s / 86400) + 'd ago',
+  msgs: n => n + ' message' + (n == 1 ? '' : 's'),
+  followers: n => n + ' follower' + (n == 1 ? '' : 's'),
+  sub: 'Subscribe', subbed: 'Subscribed', back: 'Back', writeTo: 'You are writing to', chatOf: 'Chat of car',
+  ph: 'Write to this car…', anon: 'Anonymous', you: 'You', report: 'Report', sure: 'Sure?', reported: 'Reported', del: 'Delete',
+  older: 'Show earlier', bad: 'Plate: letters and digits, e.g. A12345', slow: 'Too fast, wait a moment', long: '160 characters max',
+  err: 'Something went wrong, try again', recog: 'Reading the plate…', recogOk: 'Plate found, check it', recogNo: 'No plate visible, type it in',
+  mic: 'No microphone access', cancel: 'Cancel', send: 'Send', yest: 'yesterday',
+  empty: 'Quiet here', emptySub: 'Write the first message to this car.',
+  newFor: p => 'New message for ' + p, subOn: 'Subscribed. While the app is open, new messages arrive with a sound.',
+  note: 'No sign-up. All messages are anonymous and visible to anyone who opens the plate. Messages with three reports are hidden.',
+};
+
+export const norm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export const OKP = /^[A-Z0-9]{2,10}$/;
+export const MAXLEN = 160;
+
+export const EMO = [['1f621', '😡'], ['1f92c', '🤬'], ['1f644', '🙄'], ['1f44e', '👎'], ['1f60a', '😊'], ['1f970', '🥰'], ['1f44d', '👍'], ['1f44f', '👏'], ['2764_fe0f', '❤️'], ['1f602', '😂'], ['1f622', '😢'], ['1f631', '😱'], ['1f64f', '🙏'], ['1f91d', '🤝'], ['1f60e', '😎'], ['1f525', '🔥'], ['1f697', '🚗'], ['1f6a8', '🚨']];
+export const emoSrc = k => 'https://fonts.gstatic.com/s/e/notoemoji/latest/' + k + '/512.webp';
+export const emoNat = k => (EMO.find(e => e[0] === k) || [0, '🙂'])[1];
+
+export const ls = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+};
+export const device = (() => { let d = ls.get('pc_dev2'); if (!d) { d = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now(); ls.set('pc_dev2', d); } return d; })();
+{ const q = new URLSearchParams(location.search); if (q.get('admin')) { ls.set('pc_admin', q.get('admin')); history.replaceState(null, '', location.pathname); } }
+export const admin = ls.get('pc_admin', null);
+export const mine = new Set(ls.get('pc_mine', []));
+export const addMine = id => { mine.add(id); ls.set('pc_mine', [...mine].slice(-500)); };
+
+export function fmtTime(t) {
+  const d = new Date(t), n = new Date(), loc = ru ? 'ru-RU' : 'en-GB';
+  const hm = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === n.toDateString()) return hm;
+  const y = new Date(n); y.setDate(n.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return T.yest + ' ' + hm;
+  return d.toLocaleDateString(loc, { day: 'numeric', month: 'short', year: d.getFullYear() === n.getFullYear() ? undefined : 'numeric' }) + ' ' + hm;
+}
+
+export async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const d = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, d };
+}
+export const postJson = (path, body, headers) => api(path, { method: 'POST', headers: { 'content-type': 'application/json', ...(headers || {}) }, body: JSON.stringify(body) });
+
+// Notification chime. Browsers allow sound only after the person has tapped the page once.
+let ctx = null;
+const unlock = () => { try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); } catch (e) {} };
+window.addEventListener('pointerdown', unlock, { passive: true });
+window.addEventListener('keydown', unlock);
+export function chime() {
+  try {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [[880, 0], [1320, 0.13]].forEach(([f, dt]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t + dt); g.gain.exponentialRampToValueAtTime(0.35, t + dt + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.35);
+      o.connect(g).connect(ctx.destination); o.start(t + dt); o.stop(t + dt + 0.4);
+    });
+    if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+  } catch (e) {}
+}

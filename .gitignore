@@ -1,0 +1,11 @@
+node_modules/
+web/node_modules/
+web/dist/
+dist/
+admin.key
+/worker.js
+/worker.mjs
+/index.html
+/mkicons.cjs
+.wrangler/
+dubaimassagetreat-spa/

@@ -1,0 +1,12 @@
+// Builds the React app into one HTML file and inlines it, plus icons, into dist/worker.js
+import { execSync } from 'child_process';
+import fs from 'fs';
+execSync('npm ci --prefix web && npm run build --prefix web', { stdio: 'inherit' });
+const html = fs.readFileSync('web/dist/index.html', 'utf8');
+const icons = fs.readFileSync('icons.json', 'utf8');
+const src = fs.readFileSync('worker.src.js', 'utf8')
+  .replace('const ICONS = __ICONS__;', 'const ICONS = ' + icons + ';')
+  .replace('const HTML = __HTML__;', 'const HTML = ' + JSON.stringify(html) + ';');
+fs.mkdirSync('dist', { recursive: true });
+fs.writeFileSync('dist/worker.js', src);
+console.log('dist/worker.js', src.length, 'bytes');

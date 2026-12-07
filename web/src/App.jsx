@@ -1,0 +1,301 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime } from './lib.js';
+
+const fromPath = () => { const p = norm(decodeURIComponent(location.pathname.slice(1))); return OKP.test(p) ? p : null; };
+
+const Ico = {
+  cam: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></svg>,
+  go: <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>,
+  back: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>,
+  mic: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>,
+  send: <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12 2-12 2z" /></svg>,
+  smile: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2" /><circle cx="9" cy="10" r=".6" fill="currentColor" /><circle cx="15" cy="10" r=".6" fill="currentColor" /></svg>,
+};
+
+function Emoji({ k, cls }) {
+  const [bad, setBad] = useState(false);
+  return bad ? <span className={cls ? 'nat' : ''}>{emoNat(k)}</span> : <img src={emoSrc(k)} alt={emoNat(k)} loading="lazy" onError={() => setBad(true)} />;
+}
+
+export default function App() {
+  const [plate, setPlate] = useState(fromPath);
+  const [subs, setSubs] = useState(() => ls.get('pc_subs', {}));   // plate -> last seen message id
+  const [home, setHome] = useState(null);
+  const [toasts, setToasts] = useState([]);
+  const [, tick] = useState(0);
+  const skew = useRef(0);
+  const notified = useRef({});
+  const plateRef = useRef(plate); plateRef.current = plate;
+  const subsRef = useRef(subs); subsRef.current = subs;
+
+  const toast = useCallback((text, opts = {}) => {
+    const id = Math.random();
+    setToasts(t => [...t.slice(-2), { id, text, ...opts }]);
+    setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), opts.ms || 3000);
+  }, []);
+  const saveSubs = useCallback(fn => setSubs(s => { const n = fn({ ...s }); ls.set('pc_subs', n); return n; }), []);
+
+  const go = useCallback(p => { const n = p ? norm(p) : null; history.pushState(null, '', n ? '/' + n : '/'); setPlate(n); }, []);
+  useEffect(() => { const f = () => setPlate(fromPath()); addEventListener('popstate', f); return () => removeEventListener('popstate', f); }, []);
+
+  // One poll for the home list and for subscription alerts.
+  const loadHome = useCallback(async () => {
+    const { ok, d } = await api('/api/recent?follow=' + encodeURIComponent(Object.keys(subsRef.current).join(','))).catch(() => ({}));
+    if (!ok) return;
+    if (d.now) skew.current = d.now - Date.now();
+    setHome(d);
+    for (const p of d.followed || []) {
+      const seen = subsRef.current[p.plate] ?? 0, shown = notified.current[p.plate] ?? seen;
+      if (p.last > shown && p.plate !== plateRef.current && !mine.has(p.last)) {
+        notified.current[p.plate] = p.last;
+        chime(); toast(T.newFor(p.plate), { alert: true, plate: p.plate, ms: 6000 });
+      }
+    }
+  }, [toast]);
+  useEffect(() => {
+    loadHome();
+    const iv = setInterval(() => { if (!document.hidden) loadHome(); }, 8000);
+    const iv2 = setInterval(() => { if (!document.hidden && !plateRef.current) tick(x => x + 1); }, 1000);
+    const vis = () => { if (!document.hidden) loadHome(); };
+    document.addEventListener('visibilitychange', vis);
+    return () => { clearInterval(iv); clearInterval(iv2); document.removeEventListener('visibilitychange', vis); };
+  }, [loadHome]);
+  useEffect(() => { if (!plate) loadHome(); }, [plate, loadHome]);
+
+  const ago = t => T.ago(Math.max(0, Math.round((Date.now() + skew.current - t) / 1000)));
+
+  return <>
+    {plate
+      ? <Chat key={plate} plate={plate} go={go} toast={toast} subs={subs} saveSubs={saveSubs} />
+      : <Home go={go} toast={toast} home={home} subs={subs} ago={ago} />}
+    <div className="toasts">{toasts.map(t =>
+      <button key={t.id} className={'toast' + (t.alert ? ' alert' : '')} onClick={() => t.plate && go(t.plate)}>{t.text}</button>)}</div>
+  </>;
+}
+
+function PlateRow({ p, ago, unread, go }) {
+  return <button className={'row' + (unread ? ' new' : '')} onClick={() => go(p.plate)}>
+    <span className="chip">{p.plate}</span>
+    <span className="n">{T.msgs(p.n || 0)}{unread && <span className="dot" />}</span>
+    <span className="ago">{p.t ? ago(p.t) : ''}</span>
+  </button>;
+}
+
+function Home({ go, toast, home, subs, ago }) {
+  const [val, setVal] = useState('');
+  const [busy, setBusy] = useState(false);
+  const file = useRef(null);
+  const submit = e => { e.preventDefault(); const p = norm(val); if (!OKP.test(p)) return toast(T.bad); go(p); };
+
+  const shot = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    setBusy(true); toast(T.recog);
+    try {
+      const b = await shrink(f); const fd = new FormData(); fd.append('file', b, 'car.jpg');
+      const { d } = await api('/api/recognize', { method: 'POST', body: fd });
+      if (d.plate) { setVal(d.plate); toast(T.recogOk); } else toast(T.recogNo);
+    } catch (err) { toast(T.recogNo); }
+    setBusy(false);
+  };
+
+  const byPlate = {}; (home?.followed || []).forEach(p => byPlate[p.plate] = p);
+  const subList = Object.keys(subs).map(k => byPlate[k] || { plate: k, n: 0, t: 0, last: 0 }).sort((a, b) => b.t - a.t);
+
+  return <>
+    <header className="gut"><div className="in">
+      <div className="bar"><span className="brand"><i />PlateChat</span></div>
+      <p className="lead">{T.lead}</p>
+      <form className="find" onSubmit={submit} autoComplete="off">
+        <label className="plate"><b>UAE<br />#</b>
+          <input value={val} onChange={e => setVal(norm(e.target.value))} inputMode="text" autoCapitalize="characters" spellCheck="false" maxLength={10} placeholder="A12345" aria-label={T.hint} /></label>
+        <button type="button" className="ib" onClick={() => file.current.click()} disabled={busy} aria-label="Photo">{Ico.cam}</button>
+        <button className="ib go" aria-label="Open">{Ico.go}</button>
+      </form>
+      <input ref={file} type="file" accept="image/*" capture="environment" hidden onChange={shot} />
+    </div></header>
+    <main><div className="in gut list">
+      {subList.length > 0 && <><h2>{T.subs}</h2><div className="rows">
+        {subList.map(p => <PlateRow key={p.plate} p={p} ago={ago} go={go} unread={p.last > (subs[p.plate] ?? 0)} />)}</div></>}
+      <h2>{T.recent}</h2>
+      {home && (home.plates.length
+        ? <div className="rows">{home.plates.map(p => <PlateRow key={p.plate} p={p} ago={ago} go={go} unread={false} />)}</div>
+        : <p className="hint">{T.none}</p>)}
+      <p className="note">{T.note}</p>
+    </div></main>
+  </>;
+}
+
+function Chat({ plate, go, toast, subs, saveSubs }) {
+  const [msgs, setMsgs] = useState([]);
+  const [followers, setFollowers] = useState(null);
+  const [hasOlder, setHasOlder] = useState(false);
+  const [armed, setArmed] = useState(null);
+  const [fresh, setFresh] = useState(new Set());
+  const main = useRef(null);
+  const last = useRef(0), first = useRef(0), stick = useRef(true), keepTop = useRef(null);
+  const subbed = subs[plate] !== undefined;
+
+  const markSeen = useCallback(id => { if (id) saveSubs(s => { if (s[plate] !== undefined && id > s[plate]) s[plate] = id; return s; }); }, [plate, saveSubs]);
+
+  useEffect(() => {
+    let dead = false;
+    (async () => {
+      const { ok, d } = await api('/api/feed?plate=' + plate).catch(() => ({}));
+      if (dead) return; if (!ok) return toast(T.err);
+      const m = d.messages || []; setMsgs(m); setFollowers(d.followers);
+      last.current = m.length ? m[m.length - 1].id : 0; first.current = m.length ? m[0].id : 0; setHasOlder(m.length >= 50);
+      markSeen(last.current);
+    })();
+    const poll = async () => {
+      if (document.hidden) return;
+      const { ok, d } = await api('/api/feed?plate=' + plate + '&after=' + last.current).catch(() => ({}));
+      if (dead || !ok) return;
+      setFollowers(d.followers);
+      const add = d.messages || []; if (!add.length) return;
+      setMsgs(m => { const ids = new Set(m.map(x => x.id)); return m.concat(add.filter(x => !ids.has(x.id))); });
+      last.current = Math.max(last.current, add[add.length - 1].id); markSeen(last.current);
+      const theirs = add.filter(x => !mine.has(x.id));
+      if (theirs.length) { chime(); setFresh(new Set(theirs.map(x => x.id))); if (!stick.current) toast(T.newFor(plate), { alert: true }); }
+    };
+    const iv = setInterval(poll, 5000);
+    const vis = () => !document.hidden && poll();
+    document.addEventListener('visibilitychange', vis);
+    return () => { dead = true; clearInterval(iv); document.removeEventListener('visibilitychange', vis); };
+  }, [plate, toast, markSeen]);
+
+  useEffect(() => {
+    const el = main.current; if (!el) return;
+    if (keepTop.current != null) { el.scrollTop = el.scrollHeight - keepTop.current; keepTop.current = null; }
+    else if (stick.current) el.scrollTop = el.scrollHeight;
+  }, [msgs]);
+  const onScroll = () => { const el = main.current; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; };
+
+  const older = async () => {
+    const { ok, d } = await api('/api/feed?plate=' + plate + '&before=' + first.current).catch(() => ({}));
+    if (!ok) return toast(T.err);
+    const add = d.messages || []; setHasOlder(add.length >= 50);
+    if (add.length) { first.current = add[0].id; keepTop.current = main.current.scrollHeight; setMsgs(m => add.concat(m)); }
+  };
+
+  const toggleSub = async () => {
+    const on = !subbed;
+    saveSubs(s => { if (on) s[plate] = last.current; else delete s[plate]; return s; });
+    if (on) toast(T.subOn, { ms: 4500 });
+    const { ok, d } = await postJson('/api/sub', { plate, device, on }).catch(() => ({}));
+    if (ok) setFollowers(d.followers);
+  };
+
+  const send = async (kind, text, blob) => {
+    const fd = new FormData(); fd.append('plate', plate); fd.append('device', device); fd.append('kind', kind);
+    if (text) fd.append('text', text); if (blob) fd.append('file', blob, 'voice');
+    const { ok, status, d } = await api('/api/post', { method: 'POST', body: fd }).catch(() => ({}));
+    if (status === 429) { toast(T.slow); return false; }
+    if (d?.error === 'too_long') { toast(T.long); return false; }
+    if (!ok || !d.message) { toast(T.err); return false; }
+    addMine(d.message.id); stick.current = true;
+    setMsgs(m => m.some(x => x.id === d.message.id) ? m : m.concat(d.message));
+    last.current = Math.max(last.current, d.message.id); markSeen(last.current);
+    return true;
+  };
+
+  const report = async id => {
+    if (armed !== id) { setArmed(id); setTimeout(() => setArmed(a => a === id ? null : a), 4000); return; }
+    setArmed(null); await postJson('/api/report', { id, device }).catch(() => {}); toast(T.reported);
+  };
+  const del = async id => {
+    const { ok } = await postJson('/api/admin/delete', { id }, { 'x-admin-key': admin }).catch(() => ({}));
+    if (ok) setMsgs(m => m.filter(x => x.id !== id)); else toast(T.err);
+  };
+
+  return <>
+    <header className="gut"><div className="in big">
+      <div className="bar">
+        <button className="back" onClick={() => go(null)}>{Ico.back}{T.back}</button>
+        <button className={'fol' + (subbed ? ' on' : '')} onClick={toggleSub}>{subbed ? T.subbed + ' ✓' : T.sub}</button>
+      </div>
+      <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}</p>
+      <div className="plate"><b>UAE<br />#</b><span>{plate}</span></div>
+    </div></header>
+    <main ref={main} onScroll={onScroll}><div className="in gut list">
+      {hasOlder && <button className="more" onClick={older}>{T.older}</button>}
+      {msgs.length === 0 && <div className="empty"><h2>{T.empty}</h2><p>{T.emptySub}</p></div>}
+      {msgs.map(m => {
+        const me = mine.has(m.id);
+        return <div key={m.id} className={'msg' + (me ? ' me' : '') + (m.kind === 'emoji' ? ' emo' : '') + (fresh.has(m.id) ? ' fresh' : '')}>
+          {m.kind === 'emoji' ? <Emoji k={m.text} cls /> : m.kind === 'audio' ? <audio controls preload="none" src={m.media} /> : <p>{m.text}</p>}
+          <div className="meta">
+            <span>{(me ? T.you : T.anon) + ' · ' + fmtTime(m.t)}</span>
+            {!me && <button className={armed === m.id ? 'on' : ''} onClick={() => report(m.id)}>{armed === m.id ? T.sure : T.report}</button>}
+            {admin && <button onClick={() => del(m.id)}>{T.del}</button>}
+          </div>
+        </div>;
+      })}
+    </div></main>
+    <Composer plate={plate} send={send} toast={toast} />
+  </>;
+}
+
+function Composer({ plate, send, toast }) {
+  const [text, setText] = useState('');
+  const [emo, setEmo] = useState(false);
+  const [rec, setRec] = useState(null);   // {t0}
+  const [, tick] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const ta = useRef(null), mr = useRef(null), cancel = useRef(false);
+  const len = [...text].length;
+
+  useEffect(() => { if (!rec) return; const iv = setInterval(() => { tick(x => x + 1); if (Date.now() - rec.t0 > 90000) mr.current?.stop(); }, 250); return () => clearInterval(iv); }, [rec]);
+  useEffect(() => { const t = ta.current; if (t) { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 120) + 'px'; } }, [text]);
+
+  const startRec = async () => {
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { return toast(T.mic); }
+    const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+    let r; try { r = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 32000 } : undefined); } catch (e) { stream.getTracks().forEach(t => t.stop()); return toast(T.mic); }
+    const chunks = []; cancel.current = false;
+    r.ondataavailable = e => e.data.size && chunks.push(e.data);
+    r.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop()); setRec(null);
+      if (!cancel.current && chunks.length) await send('audio', null, new Blob(chunks, { type: r.mimeType || type || 'audio/webm' }));
+    };
+    mr.current = r; r.start(); setEmo(false); setRec({ t0: Date.now() });
+  };
+
+  const act = async () => {
+    const v = text.trim();
+    if (!v) return startRec();
+    if (len > MAXLEN) return toast(T.long);
+    setBusy(true); if (await send('text', v)) setText(''); setBusy(false);
+  };
+
+  const s = rec ? Math.floor((Date.now() - rec.t0) / 1000) : 0;
+  return <footer className="gut"><div className="in">
+    <p className="to">{T.writeTo} <strong>{plate}</strong></p>
+    {emo && <div className="emojis">{EMO.map(([k, n]) =>
+      <button key={k} aria-label={n} onClick={async () => { setEmo(false); await send('emoji', k); }}><Emoji k={k} /></button>)}</div>}
+    {rec
+      ? <div className="rec"><span className="live" /><span className="t">{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span>
+          <button onClick={() => { cancel.current = true; mr.current?.stop(); }}>{T.cancel}</button>
+          <button className="ok" onClick={() => mr.current?.stop()}>{T.send}</button></div>
+      : <div className="cmp">
+          <button className={'rb' + (emo ? ' on' : '')} onClick={() => setEmo(!emo)} aria-label="Emoji">{Ico.smile}</button>
+          <textarea ref={ta} rows={1} value={text} maxLength={MAXLEN} placeholder={T.ph}
+            onChange={e => setText(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !('ontouchstart' in window)) { e.preventDefault(); act(); } }} />
+          <button className="rb send" onClick={act} disabled={busy} aria-label={text.trim() ? 'Send' : 'Voice'}>{text.trim() ? Ico.send : Ico.mic}</button>
+          {len >= 120 && <span className={'cnt' + (len >= MAXLEN ? ' over' : '')}>{len}/{MAXLEN}</span>}
+        </div>}
+  </div></footer>;
+}
+
+function shrink(file) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src);
+      c.toBlob(b => b ? res(b) : rej(), 'image/jpeg', 0.85);
+    };
+    img.onerror = rej; img.src = URL.createObjectURL(file);
+  });
+}
