@@ -23,6 +23,10 @@ export default function App() {
   const [subs, setSubs] = useState(() => ls.get('pc_subs', {}));   // plate -> last seen message id
   const [home, setHome] = useState(null);
   const [toasts, setToasts] = useState([]);
+  const [me, setMe] = useState({ nick: ls.get('pc_nick', null), next: 0 });
+  const [nickOpen, setNickOpen] = useState(false);
+  useEffect(() => { api('/api/me?device=' + device).then(({ ok, d }) => { if (ok) { setMe({ nick: d.nick, next: d.next_change - d.now + Date.now() }); ls.set('pc_nick', d.nick); } }).catch(() => {}); }, []);
+  const nickProps = { nick: me.nick, openNick: () => setNickOpen(true) };
   const [, tick] = useState(0);
   const skew = useRef(0);
   const notified = useRef({});
@@ -68,13 +72,43 @@ export default function App() {
 
   return <>
     {plate
-      ? <Chat key={plate} plate={plate} go={go} toast={toast} subs={subs} saveSubs={saveSubs} />
-      : <Home go={go} toast={toast} home={home} subs={subs} ago={ago} />}
+      ? <Chat key={plate} plate={plate} go={go} toast={toast} subs={subs} saveSubs={saveSubs} {...nickProps} />
+      : <Home go={go} toast={toast} home={home} subs={subs} ago={ago} {...nickProps} />}
+    {nickOpen && <NickSheet me={me} setMe={setMe} close={() => setNickOpen(false)} toast={toast} />}
     <div className="toasts">{toasts.map(t =>
       <button key={t.id} className={'toast' + (t.alert ? ' alert' : '')} onClick={() => t.plate && go(t.plate)}>{t.text}</button>)}</div>
   </>;
 }
 
+
+
+function NickSheet({ me, setMe, close, toast }) {
+  const [val, setVal] = useState(me.nick || '');
+  const [busy, setBusy] = useState(false);
+  const locked = me.next > Date.now();
+  const when = new Date(me.next).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const save = async v => {
+    const n = v.trim();
+    if (n && ([...n].length < 2 || [...n].length > 24)) return toast(T.nickBad);
+    setBusy(true);
+    const { ok, status, d } = await postJson('/api/nick', { device, nick: n }).catch(() => ({}));
+    setBusy(false);
+    if (status === 429) { setMe(m => ({ ...m, next: d.next_change - d.now + Date.now() })); return toast(T.nickWait(new Date(d.next_change - d.now + Date.now()).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))); }
+    if (!ok) return toast(d?.error === 'bad_nick' ? T.nickBad : T.err);
+    setMe({ nick: d.nick, next: d.next_change - d.now + Date.now() }); ls.set('pc_nick', d.nick); toast(T.nickSaved); close();
+  };
+  return <div className="sheet" onClick={close}>
+    <form className="card" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); save(val); }}>
+      <h2>{T.nickTitle}</h2>
+      <p className="hint">{T.nickHint}</p>
+      <input className="nicki" value={val} maxLength={24} placeholder={T.nickPh} disabled={locked || busy} onChange={e => setVal(e.target.value)} autoFocus={!locked} />
+      {locked && <p className="hint">{T.nickWait(when)}</p>}
+      <button className="ok" disabled={locked || busy}>{T.nickSave}</button>
+      {me.nick && !locked && <button type="button" className="ghost" onClick={() => save('')} disabled={busy}>{T.nickClear}</button>}
+      <button type="button" className="ghost" onClick={close}>{T.cancel}</button>
+    </form>
+  </div>;
+}
 
 function Install({ compact, toast }) {
   const [, re] = useState(0);
@@ -107,7 +141,7 @@ function PlateRow({ p, ago, unread, go }) {
   </button>;
 }
 
-function Home({ go, toast, home, subs, ago }) {
+function Home({ go, toast, home, subs, ago, nick, openNick }) {
   const [val, setVal] = useState('');
   const [busy, setBusy] = useState(false);
   const file = useRef(null);
@@ -131,6 +165,7 @@ function Home({ go, toast, home, subs, ago }) {
     <header className="gut"><div className="in">
       <div className="bar"><span className="brand"><i />Chat to Driver</span><Install toast={toast} /></div>
       <p className="lead">{T.lead}</p>
+      <button className="nickb" onClick={openNick}>👤 {nick || T.anon} <span>✎ {nick ? T.nickTitle : T.nickSet}</span></button>
       <form className="find" onSubmit={submit} autoComplete="off">
         <label className="plate"><b>Plate<br />#</b>
           <input value={val} onChange={e => setVal(norm(e.target.value))} inputMode="text" autoCapitalize="characters" spellCheck="false" maxLength={10} placeholder="A12345" aria-label={T.hint} /></label>
@@ -151,7 +186,7 @@ function Home({ go, toast, home, subs, ago }) {
   </>;
 }
 
-function Chat({ plate, go, toast, subs, saveSubs }) {
+function Chat({ plate, go, toast, subs, saveSubs, nick, openNick }) {
   const [msgs, setMsgs] = useState([]);
   const [followers, setFollowers] = useState(null);
   const [hasOlder, setHasOlder] = useState(false);
@@ -254,18 +289,18 @@ function Chat({ plate, go, toast, subs, saveSubs }) {
         return <div key={m.id} className={'msg' + (me ? ' me' : '') + (m.kind === 'emoji' ? ' emo' : '') + (fresh.has(m.id) ? ' fresh' : '')}>
           {m.kind === 'emoji' ? <Emoji k={m.text} cls /> : m.kind === 'audio' ? <audio controls preload="none" src={m.media} /> : <p>{m.text}</p>}
           <div className="meta">
-            <span>{(me ? T.you : T.anon) + ' · ' + fmtTime(m.t)}</span>
+            <span>{(me ? (m.nick ? m.nick + ' (' + T.you + ')' : T.you) : (m.nick || T.anon)) + ' · ' + fmtTime(m.t)}</span>
             {!me && <button className={armed === m.id ? 'on' : ''} onClick={() => report(m.id)}>{armed === m.id ? T.sure : T.report}</button>}
             {admin && <button onClick={() => del(m.id)}>{T.del}</button>}
           </div>
         </div>;
       })}
     </div></main>
-    <Composer plate={plate} send={send} toast={toast} />
+    <Composer plate={plate} send={send} toast={toast} nick={nick} openNick={openNick} />
   </>;
 }
 
-function Composer({ plate, send, toast }) {
+function Composer({ plate, send, toast, nick, openNick }) {
   const [text, setText] = useState('');
   const [emo, setEmo] = useState(false);
   const [rec, setRec] = useState(null);   // {t0}
@@ -299,7 +334,7 @@ function Composer({ plate, send, toast }) {
 
   const s = rec ? Math.floor((Date.now() - rec.t0) / 1000) : 0;
   return <footer className="gut"><div className="in">
-    <p className="to">{T.writeTo} <strong>{plate}</strong></p>
+    <p className="to">{T.writeTo} <strong>{plate}</strong> {T.nickAs} <button className="nickl" onClick={openNick}>{nick || T.anon} ✎</button></p>
     {emo && <div className="emojis">{EMO.map(([k, n]) =>
       <button key={k} aria-label={n} onClick={async () => { setEmo(false); await send('emoji', k); }}><Emoji k={k} /></button>)}</div>}
     {rec

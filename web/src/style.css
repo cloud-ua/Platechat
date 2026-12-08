@@ -101,3 +101,10 @@ footer{background:var(--panel);border-top:1px solid var(--line);padding-top:10px
 .card .ok{width:100%;border:0;border-radius:12px;background:var(--red);color:#fff;font-weight:600;padding:12px;font-size:16px}
 @media (min-width:600px){.sheet{align-items:center}}
 .hintf{display:block;font-size:13px;color:#ffb3ae;margin-top:2px}.hintf.on{color:#8fd19e}
+.nickb{display:inline-flex;gap:8px;align-items:center;border:1px solid #3a3f46;background:none;color:#eef0f2;border-radius:999px;padding:5px 12px;font-size:14px;margin:0 0 10px}
+.nickb span{color:#9aa1aa}
+.nickl{border:0;background:none;padding:0;color:var(--red);font-weight:600;font-size:13px}
+.nicki{width:100%;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:12px;padding:12px 14px;font:16px Barlow,sans-serif;margin-bottom:12px;outline:none}
+.nicki:focus{border-color:var(--red)}
+.card .ghost{width:100%;border:0;background:none;color:var(--mute);padding:10px;font-size:15px;margin-top:4px}
+.card .ok[disabled]{opacity:.5}

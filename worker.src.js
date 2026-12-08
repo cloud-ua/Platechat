@@ -16,7 +16,7 @@ function b64(buf) {
   return btoa(s);
 }
 
-const row = (r) => ({ id: r.id, kind: r.kind, text: r.text, media: r.media ? "/m/" + r.media : null, mime: r.mime, t: r.created_at });
+const row = (r) => ({ id: r.id, nick: r.nick || null, kind: r.kind, text: r.text, media: r.media ? "/m/" + r.media : null, mime: r.mime, t: r.created_at });
 
 async function feed(env, url) {
   const plate = norm(url.searchParams.get("plate"));
@@ -76,8 +76,9 @@ async function post(req, env, ctx) {
     if (!EMOJI.includes(text)) return json({ error: "bad_emoji" }, 400);
   } else if (!text) return json({ error: "empty" }, 400);
 
-  const r = await env.DB.prepare("INSERT INTO messages (plate, kind, text, media, mime, created_at, device, ip) VALUES (?,?,?,?,?,?,?,?) RETURNING *")
-    .bind(plate, kind, body || null, media, mime, now, device, ip).first();
+  const nk = await env.DB.prepare("SELECT nick FROM nicks WHERE device = ?").bind(device).first();
+  const r = await env.DB.prepare("INSERT INTO messages (plate, kind, text, media, mime, created_at, device, ip, nick) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *")
+    .bind(plate, kind, body || null, media, mime, now, device, ip, nk ? nk.nick : null).first();
   if (ctx) ctx.waitUntil(notify(env, plate, device, r));
   return json({ message: row(r) });
 }
@@ -126,7 +127,7 @@ async function notify(env, plate, fromDevice, m) {
   await Promise.all(results.map(async (p) => {
     const ru = (p.lang || "").startsWith("ru");
     const body = m.kind === "audio" ? (ru ? "🎤 Голосовое сообщение" : "🎤 Voice message") : m.kind === "emoji" ? (EMO_CHAR[m.text] || "🙂") : m.text;
-    const payload = JSON.stringify({ title: (ru ? "Новое сообщение · " : "New message · ") + plate, body, plate, url: "/" + plate, id: m.id });
+    const payload = JSON.stringify({ title: (ru ? "Новое сообщение · " : "New message · ") + plate, body: m.nick ? m.nick + ": " + body : body, plate, url: "/" + plate, id: m.id });
     try {
       const res = await fetch(p.endpoint, { method: "POST", headers: { "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "86400", Urgency: "high", Authorization: await vapidAuth(env, p.endpoint) }, body: await encryptPush(p, payload) });
       if (res.status === 404 || res.status === 410) await env.DB.prepare("DELETE FROM push_subs WHERE device = ?").bind(p.device).run();
@@ -143,6 +144,31 @@ async function pushSub(req, env) {
   await env.DB.prepare("INSERT INTO push_subs (device, endpoint, p256dh, auth, lang, created_at) VALUES (?,?,?,?,?,?) ON CONFLICT(device) DO UPDATE SET endpoint=excluded.endpoint, p256dh=excluded.p256dh, auth=excluded.auth, lang=excluded.lang")
     .bind(String(device).slice(0, 64), ep.slice(0, 1000), String(k.p256dh).slice(0, 200), String(k.auth).slice(0, 100), String(lang || "").slice(0, 10), Date.now()).run();
   return json({ ok: true });
+}
+
+const DAY = 86400_000;
+const cleanNick = (s) => String(s || "").replace(/[\u0000-\u001f\u007f<>]/g, "").replace(/\s+/g, " ").trim();
+
+async function me(env, url) {
+  const device = String(url.searchParams.get("device") || "").slice(0, 64);
+  if (!device) return json({ error: "bad" }, 400);
+  const r = await env.DB.prepare("SELECT nick, changed_at FROM nicks WHERE device = ?").bind(device).first();
+  return json({ nick: r ? r.nick : null, next_change: r ? r.changed_at + DAY : 0, now: Date.now() });
+}
+
+async function setNick(req, env) {
+  const { device, nick } = await req.json().catch(() => ({}));
+  const d = String(device || "").slice(0, 64);
+  if (!d) return json({ error: "bad" }, 400);
+  const n = cleanNick(nick);
+  if (n && ([...n].length < 2 || [...n].length > 24)) return json({ error: "bad_nick" }, 400);
+  if (/^(anonymous|аноним|admin|админ|moderator|модератор)$/i.test(n)) return json({ error: "bad_nick" }, 400);
+  const now = Date.now();
+  const r = await env.DB.prepare("SELECT nick, changed_at FROM nicks WHERE device = ?").bind(d).first();
+  if (r && (r.nick || null) === (n || null)) return json({ nick: r.nick, next_change: r.changed_at + DAY, now });
+  if (r && now - r.changed_at < DAY) return json({ error: "too_soon", next_change: r.changed_at + DAY, now }, 429);
+  await env.DB.prepare("INSERT INTO nicks (device, nick, changed_at) VALUES (?,?,?) ON CONFLICT(device) DO UPDATE SET nick = excluded.nick, changed_at = excluded.changed_at").bind(d, n || null, now).run();
+  return json({ nick: n || null, next_change: now + DAY, now });
 }
 
 async function sub(req, env) {
@@ -234,6 +260,8 @@ export default {
       if (p === "/api/feed" && req.method === "GET") return feed(env, url);
       if (p === "/api/recent" && req.method === "GET") return recent(env, url);
       if (p === "/api/post" && req.method === "POST") return post(req, env, ctx);
+      if (p === "/api/me" && req.method === "GET") return me(env, url);
+      if (p === "/api/nick" && req.method === "POST") return setNick(req, env);
       if (p === "/api/push" && req.method === "POST") return pushSub(req, env);
       if (p === "/api/vapid") return json({ key: VAPID_PUBLIC });
       if (p === "/api/sub" && req.method === "POST") return sub(req, env);
