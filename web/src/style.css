@@ -100,3 +100,4 @@ footer{background:var(--panel);border-top:1px solid var(--line);padding-top:10px
 .card li{margin-bottom:6px}
 .card .ok{width:100%;border:0;border-radius:12px;background:var(--red);color:#fff;font-weight:600;padding:12px;font-size:16px}
 @media (min-width:600px){.sheet{align-items:center}}
+.hintf{display:block;font-size:13px;color:#ffb3ae;margin-top:2px}.hintf.on{color:#8fd19e}

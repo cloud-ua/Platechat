@@ -243,7 +243,7 @@ function Chat({ plate, go, toast, subs, saveSubs }) {
         <span className="acts"><Install compact toast={toast} />
         <button className={'fol' + (subbed ? ' on' : '')} onClick={toggleSub}>{subbed ? T.subbed + ' ✓' : T.sub}</button></span>
       </div>
-      <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}</p>
+      <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}<span className={'hintf' + (subbed ? ' on' : '')}>{subbed ? '🔔 ' + T.subHintOn : '🔔 ' + T.subHint}</span></p>
       <div className="plate"><b>UAE<br />#</b><span>{plate}</span></div>
     </div></header>
     <main ref={main} onScroll={onScroll}><div className="in gut list">
