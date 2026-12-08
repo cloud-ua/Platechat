@@ -569,7 +569,7 @@ async function pageHome(env) {
 <li>Read what other people wrote about this car, or leave your own text (up to 160 characters), voice message or emoji.</li>
 <li>Follow a plate — your own car, for example — to get a notification when someone writes to it.</li>
 <li>Rate the driver with Thanks 👍 or No thanks 👎.</li></ol>
-<p><a href="/legal">Terms of Use, Disclaimer and Privacy</a></p>
+<p><a href="/legal">Terms of Use, Disclaimer and Privacy</a> · <a href="/llms.txt">MCP for AI agents</a></p>
 <p>Works on iPhone and Android as an installable web app. AI assistants can connect through the <a href="/llms.txt">MCP server and API</a>.</p></main>`;
   const ld = LD({ "@context": "https://schema.org", "@graph": [
     { "@type": "WebSite", "@id": SITE + "/#website", url: SITE + "/", name: "Traffic.Chat", description: HOME_DESC, inLanguage: ["en", "ru"],

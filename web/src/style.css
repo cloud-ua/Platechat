@@ -177,3 +177,5 @@ form.find{position:relative}
 .ssr li{margin-bottom:8px}
 .ssr footer{font-size:13px;color:var(--mute)}
 .note a{color:var(--red)}
+.foot{font-size:12px;color:var(--mute);margin-top:6px}
+.foot a{color:var(--mute)}

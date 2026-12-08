@@ -342,7 +342,6 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
           {!items.length && <p className="acnone">{T.noMatch}</p>}
         </div>}
         <button type="button" className="ib" onClick={() => file.current.click()} disabled={busy} aria-label="Photo">{Ico.cam}</button>
-        <button className="ib go" aria-label="Open">{Ico.go}</button>
       </form>
       <input ref={file} type="file" accept="image/*" capture="environment" hidden onChange={shot} />
     </div></header>
@@ -353,7 +352,8 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
       {home && (home.plates.length
         ? <div className="rows">{home.plates.map(p => <PlateRow key={p.plate} p={p} ago={ago} go={go} unread={false} />)}</div>
         : <p className="hint">{T.none}</p>)}
-      <p className="note">{T.note} <a href="/legal">{T.legal}</a></p>
+      <p className="note">{T.note}</p>
+      <p className="foot"><a href="/legal">{T.legal}</a> · <a href="/llms.txt">{T.mcpLink}</a></p>
     </div></main>
   </>;
 }
