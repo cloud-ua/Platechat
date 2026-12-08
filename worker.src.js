@@ -1,4 +1,4 @@
-// PlateChat worker: API + PWA shell. Bindings: DB (D1), MEDIA (KV), AI, ADMIN_KEY (secret)
+// Drivers Chat worker: API + PWA shell. Bindings: DB (D1), MEDIA (KV), AI, secrets ADMIN_KEY and VAPID_JWK
 const RE_PLATE = /^[A-Z0-9]{2,10}$/;
 const norm = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -45,7 +45,7 @@ async function recent(env, url) {
   return json({ plates: results, followed, now: Date.now() });
 }
 
-async function post(req, env) {
+async function post(req, env, ctx) {
   const fd = await req.formData();
   const plate = norm(fd.get("plate"));
   const device = String(fd.get("device") || "").slice(0, 64);
@@ -78,7 +78,71 @@ async function post(req, env) {
 
   const r = await env.DB.prepare("INSERT INTO messages (plate, kind, text, media, mime, created_at, device, ip) VALUES (?,?,?,?,?,?,?,?) RETURNING *")
     .bind(plate, kind, body || null, media, mime, now, device, ip).first();
+  if (ctx) ctx.waitUntil(notify(env, plate, device, r));
   return json({ message: row(r) });
+}
+
+
+// ---- Web Push (RFC 8291 aes128gcm + VAPID RFC 8292) ----
+const VAPID_PUBLIC = "BM39zIJbwkbdhANctJma62VhbevLzRKagwLVxG5eMvFuoMbhik5izX2lzkDCCfYvr6s4BQWSA6zwepr-Vfk0XC8";
+const enc = new TextEncoder();
+const b64u = (u8) => { let s = ""; for (const c of u8) s += String.fromCharCode(c); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+async function hmac(key, data) { const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]); return new Uint8Array(await crypto.subtle.sign("HMAC", k, data)); }
+
+let vapidKey = null;
+async function vapidAuth(env, endpoint) {
+  if (!vapidKey) vapidKey = await crypto.subtle.importKey("jwk", JSON.parse(env.VAPID_JWK), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const head = b64u(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const body = b64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: "https://mtdubai.com" })));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, vapidKey, enc.encode(head + "." + body)));
+  return "vapid t=" + head + "." + body + "." + b64u(sig) + ", k=" + VAPID_PUBLIC;
+}
+
+async function encryptPush(sub, payload) {
+  const uaPub = unb64u(sub.p256dh), auth = unb64u(sub.auth);
+  const eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
+  const uaKey = await crypto.subtle.importKey("raw", uaPub, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, eph.privateKey, 256));
+  const prkKey = await hmac(auth, shared);
+  const ikm = await hmac(prkKey, cat(enc.encode("WebPush: info\0"), uaPub, asPub, new Uint8Array([1])));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hmac(salt, ikm);
+  const cek = (await hmac(prk, cat(enc.encode("Content-Encoding: aes128gcm\0"), new Uint8Array([1])))).slice(0, 16);
+  const nonce = (await hmac(prk, cat(enc.encode("Content-Encoding: nonce\0"), new Uint8Array([1])))).slice(0, 12);
+  const key = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, ["encrypt"]);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, cat(enc.encode(payload), new Uint8Array([2]))));
+  const rs = new Uint8Array([0, 0, 16, 0]);
+  return cat(salt, rs, new Uint8Array([asPub.length]), asPub, ct);
+}
+
+const EMO_CHAR = { "1f621": "😡", "1f92c": "🤬", "1f644": "🙄", "1f44e": "👎", "1f60a": "😊", "1f970": "🥰", "1f44d": "👍", "1f44f": "👏", "2764_fe0f": "❤️", "1f602": "😂", "1f622": "😢", "1f631": "😱", "1f64f": "🙏", "1f91d": "🤝", "1f60e": "😎", "1f525": "🔥", "1f697": "🚗", "1f6a8": "🚨" };
+
+async function notify(env, plate, fromDevice, m) {
+  if (!env.VAPID_JWK) return;
+  const { results } = await env.DB.prepare("SELECT p.* FROM subs s JOIN push_subs p ON p.device = s.device WHERE s.plate = ? AND s.device != ? LIMIT 500").bind(plate, fromDevice).all();
+  await Promise.all(results.map(async (p) => {
+    const ru = (p.lang || "").startsWith("ru");
+    const body = m.kind === "audio" ? (ru ? "🎤 Голосовое сообщение" : "🎤 Voice message") : m.kind === "emoji" ? (EMO_CHAR[m.text] || "🙂") : m.text;
+    const payload = JSON.stringify({ title: (ru ? "Новое сообщение · " : "New message · ") + plate, body, plate, url: "/" + plate, id: m.id });
+    try {
+      const res = await fetch(p.endpoint, { method: "POST", headers: { "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "86400", Urgency: "high", Authorization: await vapidAuth(env, p.endpoint) }, body: await encryptPush(p, payload) });
+      if (res.status === 404 || res.status === 410) await env.DB.prepare("DELETE FROM push_subs WHERE device = ?").bind(p.device).run();
+    } catch (e) {}
+  }));
+}
+
+async function pushSub(req, env) {
+  const { device, sub, lang } = await req.json().catch(() => ({}));
+  if (!device) return json({ error: "bad" }, 400);
+  if (!sub) { await env.DB.prepare("DELETE FROM push_subs WHERE device = ?").bind(String(device).slice(0, 64)).run(); return json({ ok: true }); }
+  const ep = String(sub.endpoint || ""), k = sub.keys || {};
+  if (!/^https:\/\//.test(ep) || !k.p256dh || !k.auth) return json({ error: "bad_sub" }, 400);
+  await env.DB.prepare("INSERT INTO push_subs (device, endpoint, p256dh, auth, lang, created_at) VALUES (?,?,?,?,?,?) ON CONFLICT(device) DO UPDATE SET endpoint=excluded.endpoint, p256dh=excluded.p256dh, auth=excluded.auth, lang=excluded.lang")
+    .bind(String(device).slice(0, 64), ep.slice(0, 1000), String(k.p256dh).slice(0, 200), String(k.auth).slice(0, 100), String(lang || "").slice(0, 10), Date.now()).run();
+  return json({ ok: true });
 }
 
 async function sub(req, env) {
@@ -138,7 +202,7 @@ async function media(env, key) {
 const ICONS = __ICONS__;
 const HTML = __HTML__;
 const MANIFEST = JSON.stringify({
-  name: "PlateChat", short_name: "PlateChat", start_url: "/", scope: "/", display: "standalone",
+  name: "Drivers Chat", short_name: "Drivers Chat", start_url: "/", scope: "/", display: "standalone",
   background_color: "#0f1114", theme_color: "#0f1114",
   description: "Анонимный чат по номеру машины",
   icons: [
@@ -147,7 +211,15 @@ const MANIFEST = JSON.stringify({
     { src: "/icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
   ],
 });
-const SW = `self.addEventListener('install',e=>self.skipWaiting());self.addEventListener('activate',e=>self.clients.claim());self.addEventListener('fetch',e=>{if(e.request.mode==='navigate'){e.respondWith(fetch(e.request).catch(()=>new Response('<h1 style="font-family:sans-serif">Нет сети</h1>',{headers:{'content-type':'text/html; charset=utf-8'}})))}});`;
+const SW = `self.addEventListener('install',e=>self.skipWaiting());
+self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch',e=>{if(e.request.mode==='navigate'){e.respondWith(fetch(e.request).catch(()=>new Response('<h1 style="font-family:sans-serif">Нет сети / Offline</h1>',{headers:{'content-type':'text/html; charset=utf-8'}})))}});
+self.addEventListener('push',e=>{let d={};try{d=e.data.json()}catch(x){}
+ e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{
+  if(cs.some(c=>c.visibilityState==='visible'&&new URL(c.url).pathname==='/'+d.plate))return;
+  return self.registration.showNotification(d.title||'Drivers Chat',{body:d.body||'',tag:'dc-'+d.plate,renotify:true,icon:'/icon-192.png',badge:'/icon-192.png',data:{url:d.url||'/'}});}));});
+self.addEventListener('notificationclick',e=>{e.notification.close();const u=(e.notification.data&&e.notification.data.url)||'/';
+ e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{for(const c of cs){if('focus' in c){c.navigate(u);return c.focus();}}return self.clients.openWindow(u);}));});`;
 
 function png(b64s) {
   const bin = Uint8Array.from(atob(b64s), (c) => c.charCodeAt(0));
@@ -155,13 +227,15 @@ function png(b64s) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     const p = url.pathname;
     try {
       if (p === "/api/feed" && req.method === "GET") return feed(env, url);
       if (p === "/api/recent" && req.method === "GET") return recent(env, url);
-      if (p === "/api/post" && req.method === "POST") return post(req, env);
+      if (p === "/api/post" && req.method === "POST") return post(req, env, ctx);
+      if (p === "/api/push" && req.method === "POST") return pushSub(req, env);
+      if (p === "/api/vapid") return json({ key: VAPID_PUBLIC });
       if (p === "/api/sub" && req.method === "POST") return sub(req, env);
       if (p === "/api/report" && req.method === "POST") return report(req, env);
       if (p === "/api/recognize" && req.method === "POST") return recognize(req, env);

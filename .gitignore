@@ -9,3 +9,4 @@ admin.key
 /mkicons.cjs
 .wrangler/
 dubaimassagetreat-spa/
+vapid.json

@@ -15,7 +15,8 @@ export const T = ru ? {
   err: 'Не получилось, попробуйте ещё раз', recog: 'Распознаю номер…', recogOk: 'Номер определён, проверьте его', recogNo: 'Номер не виден, введите вручную',
   mic: 'Нет доступа к микрофону', cancel: 'Отмена', send: 'Отправить', yest: 'вчера',
   empty: 'Здесь пока тихо', emptySub: 'Напишите первое сообщение этой машине.',
-  newFor: p => 'Новое сообщение для ' + p, subOn: 'Подписка оформлена. Пока приложение открыто, новые сообщения придут со звуком.',
+  newFor: p => 'Новое сообщение для ' + p, subOn: 'Подписка оформлена. Новые сообщения по этому номеру придут уведомлением.',
+  pushDenied: 'Уведомления запрещены в настройках браузера. Пока приложение открыто, сообщения придут со звуком.', pushIOS: 'На iPhone уведомления работают, если добавить приложение на экран «Домой»: Поделиться → На экран Домой.',
   note: 'Без регистрации. Все сообщения анонимные и видны всем, кто откроет номер. Сообщения с тремя жалобами скрываются.',
 } : {
   lead: 'A plate number is a chat. Enter one to read and write.',
@@ -29,7 +30,8 @@ export const T = ru ? {
   err: 'Something went wrong, try again', recog: 'Reading the plate…', recogOk: 'Plate found, check it', recogNo: 'No plate visible, type it in',
   mic: 'No microphone access', cancel: 'Cancel', send: 'Send', yest: 'yesterday',
   empty: 'Quiet here', emptySub: 'Write the first message to this car.',
-  newFor: p => 'New message for ' + p, subOn: 'Subscribed. While the app is open, new messages arrive with a sound.',
+  newFor: p => 'New message for ' + p, subOn: 'Subscribed. New messages for this plate will arrive as notifications.',
+  pushDenied: 'Notifications are blocked in browser settings. While the app is open, messages arrive with a sound.', pushIOS: 'On iPhone, notifications work once you add the app to the Home Screen: Share → Add to Home Screen.',
   note: 'No sign-up. All messages are anonymous and visible to anyone who opens the plate. Messages with three reports are hidden.',
 };
 
@@ -84,4 +86,23 @@ export function chime() {
     });
     if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
   } catch (e) {}
+}
+
+// Web Push: ask permission (must run from a tap), subscribe, and register this device on the server.
+const VAPID = 'BM39zIJbwkbdhANctJma62VhbevLzRKagwLVxG5eMvFuoMbhik5izX2lzkDCCfYvr6s4BQWSA6zwepr-Vfk0XC8';
+const keyBytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+export const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+export async function enablePush(ask) {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return isIOS && !standalone ? 'ios_install' : 'unsupported';
+    let perm = Notification.permission;
+    if (perm === 'default' && ask) perm = await Notification.requestPermission();
+    if (perm !== 'granted') return perm === 'denied' ? 'denied' : 'skipped';
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(VAPID) });
+    await fetch('/api/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device, sub: sub.toJSON(), lang: navigator.language }) });
+    return 'ok';
+  } catch (e) { return 'error'; }
 }

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime } from './lib.js';
+import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, enablePush } from './lib.js';
 
 const fromPath = () => { const p = norm(decodeURIComponent(location.pathname.slice(1))); return OKP.test(p) ? p : null; };
 
@@ -61,6 +61,7 @@ export default function App() {
     return () => { clearInterval(iv); clearInterval(iv2); document.removeEventListener('visibilitychange', vis); };
   }, [loadHome]);
   useEffect(() => { if (!plate) loadHome(); }, [plate, loadHome]);
+  useEffect(() => { if (Object.keys(subsRef.current).length) enablePush(false); }, []);
 
   const ago = t => T.ago(Math.max(0, Math.round((Date.now() + skew.current - t) / 1000)));
 
@@ -103,7 +104,7 @@ function Home({ go, toast, home, subs, ago }) {
 
   return <>
     <header className="gut"><div className="in">
-      <div className="bar"><span className="brand"><i />PlateChat</span></div>
+      <div className="bar"><span className="brand"><i />Drivers Chat</span></div>
       <p className="lead">{T.lead}</p>
       <form className="find" onSubmit={submit} autoComplete="off">
         <label className="plate"><b>UAE<br />#</b>
@@ -180,7 +181,10 @@ function Chat({ plate, go, toast, subs, saveSubs }) {
   const toggleSub = async () => {
     const on = !subbed;
     saveSubs(s => { if (on) s[plate] = last.current; else delete s[plate]; return s; });
-    if (on) toast(T.subOn, { ms: 4500 });
+    if (on) {
+      const r = await enablePush(true);
+      toast(r === 'ok' ? T.subOn : r === 'ios_install' ? T.pushIOS : r === 'denied' ? T.pushDenied : T.subOn, { ms: 6000 });
+    }
     const { ok, d } = await postJson('/api/sub', { plate, device, on }).catch(() => ({}));
     if (ok) setFollowers(d.followers);
   };
