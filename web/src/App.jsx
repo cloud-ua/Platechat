@@ -449,7 +449,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
         return <div key={m.id} className={'msg' + (me ? ' me' : '') + (m.kind === 'emoji' ? ' emo' : '') + (fresh.has(m.id) ? ' fresh' : '')}>
           {m.kind === 'emoji' ? <Emoji k={m.text} cls /> : m.kind === 'audio' ? <audio controls preload="none" src={m.media} /> : <p>{m.text}</p>}
           <div className="meta">
-            <span>{m.uid ? <button className="who" onClick={() => goUser(m.uid)}>{m.nick}{me ? ' (' + T.you + ')' : ''}</button> : (me ? T.you : T.anon)}{' · ' + fmtTime(m.t)}</span>
+            <span>{m.via === 'ai' && <span className="aitag">🤖 AI · </span>}{m.uid ? <button className="who" onClick={() => goUser(m.uid)}>{m.nick}{me ? ' (' + T.you + ')' : ''}</button> : (me ? T.you : T.anon)}{' · ' + fmtTime(m.t)}</span>
             {!me && <button className={armed === m.id ? 'on' : ''} onClick={() => report(m.id)}>{armed === m.id ? T.sure : T.report}</button>}
             {admin && <button onClick={() => del(m.id)}>{T.del}</button>}
           </div>

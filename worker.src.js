@@ -16,7 +16,7 @@ function b64(buf) {
   return btoa(s);
 }
 
-const row = (r) => ({ id: r.id, nick: r.cur_nick || null, uid: r.cur_nick ? r.pub : null, plate: r.plate, kind: r.kind, text: r.text, media: r.media ? "/m/" + r.media : null, mime: r.mime, t: r.created_at });
+const row = (r) => ({ id: r.id, via: r.source === "ai" ? "ai" : undefined, nick: r.cur_nick || null, uid: r.cur_nick ? r.pub : null, plate: r.plate, kind: r.kind, text: r.text, media: r.media ? "/m/" + r.media : null, mime: r.mime, t: r.created_at });
 
 async function feed(env, url) {
   const plate = norm(url.searchParams.get("plate"));
@@ -293,6 +293,125 @@ async function media(env, key) {
   return new Response(value, { headers: { "content-type": (metadata && metadata.mime) || "application/octet-stream", "cache-control": "public, max-age=31536000, immutable" } });
 }
 
+
+// ---- AI agents: llms.txt, REST endpoints and an MCP server (Streamable HTTP, stateless JSON-RPC) ----
+const SITE = "https://traffic.chat";
+const LLMS_TXT = `# Traffic.Chat
+
+> Traffic.Chat (${SITE}) is an open, anonymous chat where a car's licence plate number works like a hashtag. Anyone can read the messages left for a plate and leave a new one (max 160 characters). No sign-up. Plates are written without spaces: letters first, then digits, e.g. A12345 (UAE plates; any 2–10 Latin letters/digits are accepted).
+
+AI assistants and local models may read messages and post text messages on behalf of a user who asked them to. Messages posted through the API or MCP are marked "AI" in the app. Do not post personal data (phone numbers, addresses, names), threats or insults; messages are public and permanent until removed by moderation.
+
+## MCP server
+
+- Endpoint: ${SITE}/mcp (MCP Streamable HTTP, JSON responses, no auth)
+- Tools: search_plates, get_messages, recent_activity, get_car, post_message
+- Example client config: {"mcpServers": {"traffic-chat": {"type": "http", "url": "${SITE}/mcp"}}}
+
+## REST API (JSON, no auth)
+
+- [Search plates](${SITE}/api/search?q=123): GET /api/search?q=<part of plate> — plates with messages matching the fragment, with message count, last message time (ms) and car details
+- [Messages for a plate](${SITE}/api/feed?plate=A12345): GET /api/feed?plate=<PLATE> — up to 50 latest messages (oldest first), follower count and car details. Older: &before=<message id>
+- [Latest activity](${SITE}/api/recent): GET /api/recent — plates with the most recent messages
+- Post a message: POST /api/agent/post with JSON {"plate": "A12345", "text": "Your car is blocking the exit"} — max 160 characters; rate-limited
+
+## Message fields
+
+- id, plate, kind ("text" | "emoji" | "audio"), text (for emoji: a Noto emoji code such as 1f621), media (audio URL), t (Unix time in ms), nick (author's nickname or null = anonymous), via ("ai" when posted by an agent)
+
+## Web app
+
+- [Open a plate](${SITE}/A12345): ${SITE}/<PLATE> opens that plate's chat for people
+`;
+
+async function agentPost(req, env, ctx, plate, text, agentName) {
+  plate = norm(plate); text = String(text || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+  if (!RE_PLATE.test(plate)) return { error: "bad_plate", message: "Plate must be 2-10 Latin letters/digits without spaces, e.g. A12345" };
+  if (!text) return { error: "empty", message: "Text is empty" };
+  if ([...text].length > 160) return { error: "too_long", message: "Max 160 characters" };
+  const ip = await sha((req.headers.get("cf-connecting-ip") || "") + "pc");
+  const device = "ai-" + ip;
+  const now = Date.now();
+  const last = await env.DB.prepare("SELECT MAX(created_at) t FROM messages WHERE ip=?").bind(ip).first();
+  if (last && last.t && now - last.t < 4000) return { error: "slow_down", message: "Wait a few seconds between messages" };
+  const hour = await env.DB.prepare("SELECT COUNT(*) n FROM messages WHERE ip=? AND created_at>?").bind(ip, now - 3600_000).first();
+  if (hour && hour.n >= 60) return { error: "too_many", message: "Hourly limit reached" };
+  const r = await env.DB.prepare("INSERT INTO messages (plate, kind, text, created_at, device, ip, source) VALUES (?,?,?,?,?,?,?) RETURNING *")
+    .bind(plate, "text", text, now, device, ip, "ai").first();
+  if (ctx) ctx.waitUntil(notify(env, plate, device, r));
+  return { message: row(r), url: SITE + "/" + plate };
+}
+
+async function feedData(env, plate, limit) {
+  const { results } = await env.DB.prepare("SELECT m.*, n.nick AS cur_nick, n.pub AS pub FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.plate=? AND m.hidden=0 ORDER BY m.id DESC LIMIT ?").bind(plate, limit).all();
+  const c = await env.DB.prepare("SELECT * FROM cars WHERE plate=?").bind(plate).first();
+  return { plate, url: SITE + "/" + plate, car: carOf(c), messages: results.map(row).reverse() };
+}
+
+const MCP_TOOLS = [
+  { name: "search_plates", description: "Find plates that already have messages, by any part of the plate number (e.g. just the digits). Returns plate, message count, last message time and car details.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Part of a plate, e.g. 12345 or A123" } }, required: ["query"] } },
+  { name: "get_messages", description: "Get the latest messages left for a car plate, oldest first, plus the car's make/model/year/colour if known.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, letters then digits, e.g. A12345" }, limit: { type: "integer", minimum: 1, maximum: 50, default: 20 } }, required: ["plate"] } },
+  { name: "recent_activity", description: "List plates with the most recent messages.", inputSchema: { type: "object", properties: {} } },
+  { name: "get_car", description: "Get the car details (make, model, year, colour) people attached to a plate.", inputSchema: { type: "object", properties: { plate: { type: "string" } }, required: ["plate"] } },
+  { name: "post_message", description: "Post a public, anonymous text message (max 160 characters) to a car plate's chat on behalf of the user. Only post what the user asked you to send. Never include personal data, threats or insults. The message is marked as sent by AI and followers of the plate get a notification.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, e.g. A12345" }, text: { type: "string", maxLength: 160 } }, required: ["plate", "text"] } },
+];
+
+async function mcpCall(req, env, ctx, name, a) {
+  a = a || {};
+  if (name === "search_plates") {
+    const q = norm(a.query).slice(0, 10);
+    if (!q) return { plates: [] };
+    const { results } = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t FROM messages WHERE hidden=0 AND plate LIKE ? GROUP BY plate ORDER BY (plate = ?) DESC, (plate LIKE ?) DESC, t DESC LIMIT 10").bind("%" + q + "%", q, q + "%").all();
+    return { plates: (await attachCars(env, results)).map((p) => ({ plate: p.plate, messages: p.n, last_message_at: new Date(p.t).toISOString(), car: p.car, url: SITE + "/" + p.plate })) };
+  }
+  if (name === "get_messages") {
+    const plate = norm(a.plate);
+    if (!RE_PLATE.test(plate)) return { error: "bad_plate" };
+    const d = await feedData(env, plate, Math.min(50, Math.max(1, parseInt(a.limit, 10) || 20)));
+    d.messages = d.messages.map((m) => ({ id: m.id, at: new Date(m.t).toISOString(), author: m.nick || "Anonymous", via: m.via, kind: m.kind, text: m.kind === "emoji" ? (EMO_CHAR[m.text] || m.text) : m.kind === "audio" ? "[voice message] " + SITE + m.media : m.text }));
+    return d;
+  }
+  if (name === "recent_activity") {
+    const { results } = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t FROM messages WHERE hidden=0 GROUP BY plate ORDER BY t DESC LIMIT 20").all();
+    return { plates: (await attachCars(env, results)).map((p) => ({ plate: p.plate, messages: p.n, last_message_at: new Date(p.t).toISOString(), car: p.car, url: SITE + "/" + p.plate })) };
+  }
+  if (name === "get_car") {
+    const plate = norm(a.plate);
+    const c = await env.DB.prepare("SELECT * FROM cars WHERE plate=?").bind(plate).first();
+    return { plate, car: carOf(c) };
+  }
+  if (name === "post_message") return agentPost(req, env, ctx, a.plate, a.text);
+  throw { code: -32602, message: "Unknown tool: " + name };
+}
+
+async function mcp(req, env, ctx) {
+  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, mcp-session-id, mcp-protocol-version", "Access-Control-Allow-Methods": "POST, GET, OPTIONS" };
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (req.method !== "POST") return new Response(JSON.stringify({ name: "traffic-chat", transport: "streamable-http", docs: SITE + "/llms.txt" }), { status: 405, headers: { ...cors, Allow: "POST", "content-type": "application/json" } });
+  let body; try { body = await req.json(); } catch (e) { return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }), { status: 400, headers: { ...cors, "content-type": "application/json" } }); }
+  const handle = async (m) => {
+    if (!m || m.id === undefined || m.id === null) return null; // notification
+    try {
+      let result;
+      if (m.method === "initialize") result = { protocolVersion: (m.params && m.params.protocolVersion) || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "traffic-chat", title: "Traffic.Chat", version: "1.0.0" }, instructions: "Traffic.Chat: public anonymous chat by car plate number (plate = hashtag, letters then digits, no spaces, e.g. A12345). Use get_messages to read a plate, search_plates to find plates by partial number, post_message to leave a message the user asked for (max 160 chars, public, marked as AI). Docs: " + SITE + "/llms.txt" };
+      else if (m.method === "ping") result = {};
+      else if (m.method === "tools/list") result = { tools: MCP_TOOLS };
+      else if (m.method === "tools/call") {
+        const out = await mcpCall(req, env, ctx, m.params && m.params.name, m.params && m.params.arguments);
+        result = { content: [{ type: "text", text: JSON.stringify(out, null, 1) }], structuredContent: out, isError: !!out.error };
+      } else if (m.method === "resources/list") result = { resources: [] };
+      else if (m.method === "prompts/list") result = { prompts: [] };
+      else return { jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } };
+      return { jsonrpc: "2.0", id: m.id, result };
+    } catch (e) {
+      return { jsonrpc: "2.0", id: m.id, error: { code: e.code || -32603, message: e.message || String(e) } };
+    }
+  };
+  const out = Array.isArray(body) ? (await Promise.all(body.map(handle))).filter(Boolean) : await handle(body);
+  if (!out || (Array.isArray(out) && !out.length)) return new Response(null, { status: 202, headers: cors });
+  return new Response(JSON.stringify(out), { headers: { ...cors, "content-type": "application/json" } });
+}
+
 const ICONS = __ICONS__;
 const HTML = __HTML__;
 const MANIFEST = JSON.stringify({
@@ -325,6 +444,17 @@ export default {
     const url = new URL(req.url);
     const p = url.pathname;
     try {
+      if (p === "/mcp" || p === "/mcp/") return mcp(req, env, ctx);
+      if (p === "/llms.txt" || p === "/llm.txt") return new Response(LLMS_TXT, { headers: { "content-type": "text/plain; charset=utf-8", "Access-Control-Allow-Origin": "*" } });
+      if (p === "/robots.txt") return new Response("User-agent: *\nAllow: /\n\n# AI agents: " + SITE + "/llms.txt\n", { headers: { "content-type": "text/plain" } });
+      if (p === "/.well-known/mcp.json" || p === "/.well-known/mcp") return json({ name: "traffic-chat", title: "Traffic.Chat", description: "Anonymous chat by car plate number", transport: "streamable-http", url: SITE + "/mcp", docs: SITE + "/llms.txt" });
+      if (p === "/api/agent/post") {
+        if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type", "Access-Control-Allow-Methods": "POST" } });
+        if (req.method !== "POST") return json({ error: "use_post", docs: SITE + "/llms.txt" }, 405);
+        const b = await req.json().catch(() => ({}));
+        const r = await agentPost(req, env, ctx, b.plate, b.text);
+        return json(r, r.error ? (r.error === "slow_down" || r.error === "too_many" ? 429 : 400) : 200);
+      }
       if (p === "/api/feed" && req.method === "GET") return feed(env, url);
       if (p === "/api/recent" && req.method === "GET") return recent(env, url);
       if (p === "/api/post" && req.method === "POST") return post(req, env, ctx);

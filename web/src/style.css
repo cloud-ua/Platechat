@@ -152,3 +152,4 @@ form.find{position:relative}
 @media (prefers-reduced-motion:reduce){.ibanner{animation:none}}
 .hintf.warn{color:#ffcf6b}
 .hlink{border:0;background:none;padding:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer}
+.aitag{color:#7c8cff;font-weight:600}
