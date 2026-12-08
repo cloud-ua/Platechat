@@ -7,6 +7,7 @@ for (const marker of ['<title>Traffic.Chat</title>', '<div id="root"></div>', '<
 const icons = fs.readFileSync('icons.json', 'utf8');
 const src = fs.readFileSync('worker.src.js', 'utf8')
   .replace('const ICONS = __ICONS__;', 'const ICONS = ' + icons + ';')
+  .replace('const LEGAL = __LEGAL__;', 'const LEGAL = ' + JSON.stringify(fs.readFileSync('legal.html', 'utf8')) + ';')
   .replace('const HTML = __HTML__;', 'const HTML = ' + JSON.stringify(html) + ';');
 fs.mkdirSync('dist', { recursive: true });
 fs.writeFileSync('dist/worker.js', src);

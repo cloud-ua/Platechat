@@ -348,6 +348,10 @@ AI assistants and local models may read messages and post text messages on behal
 - Plate votes: votes.up = "thanks" (👍), votes.down = "no thanks" (👎) — how people rated this driver
 - id, plate, kind ("text" | "emoji" | "audio"), text (for emoji: a Noto emoji code such as 1f621), media (audio URL), t (Unix time in ms), nick (author's nickname or null = anonymous), via ("ai" when posted by an agent)
 
+## Terms
+
+- [Terms of Use, Disclaimer and Privacy](${SITE}/legal): content is user-generated; tags are arbitrary strings, not verified vehicle records; no personal data, threats or insults
+
 ## Web app
 
 - [Open a plate](${SITE}/A12345): ${SITE}/<PLATE> opens that plate's chat for people
@@ -565,6 +569,7 @@ async function pageHome(env) {
 <li>Read what other people wrote about this car, or leave your own text (up to 160 characters), voice message or emoji.</li>
 <li>Follow a plate — your own car, for example — to get a notification when someone writes to it.</li>
 <li>Rate the driver with Thanks 👍 or No thanks 👎.</li></ol>
+<p><a href="/legal">Terms of Use, Disclaimer and Privacy</a></p>
 <p>Works on iPhone and Android as an installable web app. AI assistants can connect through the <a href="/llms.txt">MCP server and API</a>.</p></main>`;
   const ld = LD({ "@context": "https://schema.org", "@graph": [
     { "@type": "WebSite", "@id": SITE + "/#website", url: SITE + "/", name: "Traffic.Chat", description: HOME_DESC, inLanguage: ["en", "ru"],
@@ -612,7 +617,7 @@ async function sitemap(env) {
   const { results } = await env.DB.prepare("SELECT plate, MAX(created_at) t FROM messages WHERE hidden=0 GROUP BY plate ORDER BY t DESC LIMIT 20000").all();
   const latest = results.length ? results[0].t : Date.now();
   const u = (loc, t, pr, cf) => `<url><loc>${X(loc)}</loc><lastmod>${new Date(t).toISOString()}</lastmod><changefreq>${cf}</changefreq><priority>${pr}</priority></url>`;
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${u(SITE + "/", latest, "1.0", "hourly")}\n${results.map((r) => u(SITE + "/" + r.plate, r.t, "0.7", "daily")).join("\n")}\n</urlset>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${u(SITE + "/", latest, "1.0", "hourly")}\n${u(SITE + "/legal", 1796767200000, "0.3", "monthly")}\n${results.map((r) => u(SITE + "/" + r.plate, r.t, "0.7", "daily")).join("\n")}\n</urlset>`;
   return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=600" } });
 }
 
@@ -632,6 +637,7 @@ async function indexNow(plate) {
   try { await fetch("https://api.indexnow.org/indexnow", { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ host: "traffic.chat", key: INDEXNOW_KEY, keyLocation: SITE + "/" + INDEXNOW_KEY + ".txt", urlList: [SITE + "/" + plate, SITE + "/"] }) }); } catch (e) {}
 }
 
+const LEGAL = __LEGAL__;
 const ICONS = __ICONS__;
 const HTML = __HTML__;
 const MANIFEST = JSON.stringify({
@@ -713,6 +719,8 @@ export default {
       if (p === "/favicon.ico") return png(ICONS.i192);
       if (p.startsWith("/api/")) return json({ error: "not_found" }, 404);
       if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
+      if (p === "/legal") return new Response(LEGAL, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
+      if (/^\/(terms|privacy|disclaimer|tos|legal\/)$/i.test(p)) return Response.redirect(SITE + "/legal", 301);
       if (p === "/") return renderPage(await pageHome(env));
       if (/^\/[A-Za-z0-9]{2,10}$/.test(p)) {
         const plate = p.slice(1).toUpperCase();

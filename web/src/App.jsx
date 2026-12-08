@@ -353,7 +353,7 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
       {home && (home.plates.length
         ? <div className="rows">{home.plates.map(p => <PlateRow key={p.plate} p={p} ago={ago} go={go} unread={false} />)}</div>
         : <p className="hint">{T.none}</p>)}
-      <p className="note">{T.note}</p>
+      <p className="note">{T.note} <a href="/legal">{T.legal}</a></p>
     </div></main>
   </>;
 }
