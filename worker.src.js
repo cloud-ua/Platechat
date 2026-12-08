@@ -32,7 +32,8 @@ async function feed(env, url) {
   if (!after) list.reverse();
   const f = await env.DB.prepare("SELECT COUNT(*) n FROM subs WHERE plate=?").bind(plate).first();
   const c = await env.DB.prepare("SELECT * FROM cars WHERE plate=?").bind(plate).first();
-  return json({ plate, messages: list, followers: f ? f.n : 0, car: carOf(c) });
+  const vs = await votesFor(env, [plate]);
+  return json({ plate, messages: list, followers: f ? f.n : 0, car: carOf(c), votes: vs[plate] || { up: 0, down: 0 } });
 }
 
 async function recent(env, url) {
@@ -202,7 +203,27 @@ async function attachCars(env, list) {
   if (!list.length) return list;
   const { results } = await env.DB.prepare("SELECT * FROM cars WHERE plate IN (" + list.map(() => "?").join(",") + ")").bind(...list.map((x) => x.plate)).all();
   const by = {}; for (const c of results) by[c.plate] = c;
-  return list.map((x) => ({ ...x, car: carOf(by[x.plate]) }));
+  const vs = await votesFor(env, list.map((x) => x.plate));
+  return list.map((x) => ({ ...x, car: carOf(by[x.plate]), votes: vs[x.plate] || { up: 0, down: 0 } }));
+}
+
+async function votesFor(env, plates) {
+  if (!plates.length) return {};
+  const { results } = await env.DB.prepare("SELECT plate, SUM(v = 1) up, SUM(v = -1) down FROM votes WHERE plate IN (" + plates.map(() => "?").join(",") + ") GROUP BY plate").bind(...plates).all();
+  const o = {}; for (const r of results) o[r.plate] = { up: r.up || 0, down: r.down || 0 }; return o;
+}
+
+async function vote(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const plate = norm(b.plate), device = String(b.device || "").slice(0, 64), v = b.v === 1 ? 1 : b.v === -1 ? -1 : 0;
+  if (!RE_PLATE.test(plate) || !device) return json({ error: "bad" }, 400);
+  const ip = await sha((req.headers.get("cf-connecting-ip") || "") + "pc");
+  const hour = await env.DB.prepare("SELECT COUNT(*) n FROM votes WHERE ip = ? AND created_at > ?").bind(ip, Date.now() - 3600_000).first();
+  if (v && hour && hour.n >= 120) return json({ error: "too_many" }, 429);
+  if (!v) await env.DB.prepare("DELETE FROM votes WHERE plate = ? AND device = ?").bind(plate, device).run();
+  else await env.DB.prepare("INSERT INTO votes (plate, device, v, ip, created_at) VALUES (?,?,?,?,?) ON CONFLICT(plate, device) DO UPDATE SET v = excluded.v, created_at = excluded.created_at").bind(plate, device, v, ip, Date.now()).run();
+  const vs = await votesFor(env, [plate]);
+  return json({ plate, mine: v, votes: vs[plate] || { up: 0, down: 0 } });
 }
 
 async function setCar(req, env) {
@@ -317,6 +338,7 @@ AI assistants and local models may read messages and post text messages on behal
 
 ## Message fields
 
+- Plate votes: votes.up = "thanks" (👍), votes.down = "no thanks" (👎) — how people rated this driver
 - id, plate, kind ("text" | "emoji" | "audio"), text (for emoji: a Noto emoji code such as 1f621), media (audio URL), t (Unix time in ms), nick (author's nickname or null = anonymous), via ("ai" when posted by an agent)
 
 ## Web app
@@ -345,7 +367,8 @@ async function agentPost(req, env, ctx, plate, text, agentName) {
 async function feedData(env, plate, limit) {
   const { results } = await env.DB.prepare("SELECT m.*, n.nick AS cur_nick, n.pub AS pub FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.plate=? AND m.hidden=0 ORDER BY m.id DESC LIMIT ?").bind(plate, limit).all();
   const c = await env.DB.prepare("SELECT * FROM cars WHERE plate=?").bind(plate).first();
-  return { plate, url: SITE + "/" + plate, car: carOf(c), messages: results.map(row).reverse() };
+  const vs = await votesFor(env, [plate]);
+  return { plate, url: SITE + "/" + plate, car: carOf(c), votes: vs[plate] || { up: 0, down: 0 }, messages: results.map(row).reverse() };
 }
 
 const MCP_TOOLS = [
@@ -462,6 +485,7 @@ export default {
       if (p === "/api/user" && req.method === "GET") return user(env, url);
       if (p === "/api/search" && req.method === "GET") return search(env, url);
       if (p === "/api/car" && req.method === "POST") return setCar(req, env);
+      if (p === "/api/vote" && req.method === "POST") return vote(req, env);
       if (p === "/api/nick" && req.method === "POST") return setNick(req, env);
       if (p === "/api/push" && req.method === "POST") return pushSub(req, env);
       if (p === "/api/push-test" && req.method === "POST") return pushTest(req, env);

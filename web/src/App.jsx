@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MAKES, OTHER, COLORS, YEARS } from './cars.js';
-import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, enablePush, pushState, testPush, carText, colorOf, isIOS, isSafari, standalone, onInstallChange, promptInstall } from './lib.js';
+import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, myVotes, sendVote, enablePush, pushState, testPush, carText, colorOf, isIOS, isSafari, standalone, onInstallChange, promptInstall } from './lib.js';
 
 const fromUid = () => { const m = location.pathname.match(/^\/u\/([a-f0-9]{6,16})$/); return m ? m[1] : null; };
 const fromPath = () => { const p = norm(decodeURIComponent(location.pathname.slice(1))); return OKP.test(p) ? p : null; };
@@ -256,12 +256,28 @@ function InstallBanner({ toast }) {
   </>;
 }
 
+function Votes({ plate, votes, big, onChange }) {
+  const [v, setV] = useState(votes || { up: 0, down: 0 });
+  const [, re] = useState(0);
+  useEffect(() => { if (votes) setV(votes); }, [votes && votes.up, votes && votes.down]);
+  const mine = myVotes[plate] || 0;
+  const click = async (e, val) => {
+    e.stopPropagation();
+    const r = await sendVote(plate, val);
+    if (r) { setV(r); re(x => x + 1); onChange && onChange(r); }
+  };
+  return <span className={'votes' + (big ? ' big' : '')} onClick={e => e.stopPropagation()}>
+    <button className={'vb up' + (mine === 1 ? ' on' : '')} onClick={e => click(e, 1)} aria-label={T.thanks} title={T.thanks}>👍{big && <em>{T.thanks}</em>}<b>{v.up || 0}</b></button>
+    <button className={'vb dn' + (mine === -1 ? ' on' : '')} onClick={e => click(e, -1)} aria-label={T.noThanks} title={T.noThanks}>👎{big && <em>{T.noThanks}</em>}<b>{v.down || 0}</b></button>
+  </span>;
+}
+
 function PlateRow({ p, ago, unread, go }) {
-  return <button className={'row' + (unread ? ' new' : '')} onClick={() => go(p.plate)}>
+  return <div className={'row' + (unread ? ' new' : '')} role="button" tabIndex={0} onClick={() => go(p.plate)} onKeyDown={e => e.key === 'Enter' && go(p.plate)}>
     <span className="chip">{p.plate}</span>
-    <span className="n">{p.car && <CarDot car={p.car} />}{p.car ? carText(p.car) + ' · ' : ''}{T.msgs(p.n || 0)}{unread && <span className="dot" />}</span>
-    <span className="ago">{p.t ? ago(p.t) : ''}</span>
-  </button>;
+    <span className="n">{p.car && <span className="car1"><CarDot car={p.car} />{carText(p.car)}</span>}<span className="ago2">{T.msgs(p.n || 0)}{p.t ? ' · ' + ago(p.t) : ''}{unread && <span className="dot" />}</span></span>
+    <Votes plate={p.plate} votes={p.votes} />
+  </div>;
 }
 
 const hl = (plate, q) => { const i = q ? plate.indexOf(q) : -1; return i < 0 ? plate : <>{plate.slice(0, i)}<mark>{plate.slice(i, i + q.length)}</mark>{plate.slice(i + q.length)}</>; };
@@ -346,6 +362,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
   const [msgs, setMsgs] = useState([]);
   const [followers, setFollowers] = useState(null);
   const [car, setCar] = useState(undefined);
+  const [votes, setVotes] = useState(null);
   const [carOpen, setCarOpen] = useState(false);
   const [hasOlder, setHasOlder] = useState(false);
   const [armed, setArmed] = useState(null);
@@ -362,7 +379,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
     (async () => {
       const { ok, d } = await api('/api/feed?plate=' + plate).catch(() => ({}));
       if (dead) return; if (!ok) return toast(T.err);
-      const m = d.messages || []; setMsgs(m); setFollowers(d.followers); setCar(d.car);
+      const m = d.messages || []; setMsgs(m); setFollowers(d.followers); setCar(d.car); setVotes(d.votes);
       last.current = m.length ? m[m.length - 1].id : 0; first.current = m.length ? m[0].id : 0; setHasOlder(m.length >= 50);
       markSeen(last.current);
     })();
@@ -370,7 +387,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
       if (document.hidden) return;
       const { ok, d } = await api('/api/feed?plate=' + plate + '&after=' + last.current).catch(() => ({}));
       if (dead || !ok) return;
-      setFollowers(d.followers); setCar(c => carOpenRef.current ? c : d.car);
+      setFollowers(d.followers); setCar(c => carOpenRef.current ? c : d.car); setVotes(d.votes);
       const add = d.messages || []; if (!add.length) return;
       setMsgs(m => { const ids = new Set(m.map(x => x.id)); return m.concat(add.filter(x => !ids.has(x.id))); });
       last.current = Math.max(last.current, add[add.length - 1].id); markSeen(last.current);
@@ -439,6 +456,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
       </div>
       <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}<PushHint subbed={subbed} toast={toast} /></p>
       <div className="plate"><b>Plate<br />#</b><span>{plate}</span></div>
+      {votes && <Votes plate={plate} votes={votes} big onChange={setVotes} />}
       {car !== undefined && <button className="carl" onClick={() => setCarOpen(true)}>{car ? <><CarDot car={car} />{carText(car)} <em>✎</em></> : <>🚗 {T.carAdd} <em>+</em></>}</button>}
     </div></header>
     <main ref={main} onScroll={onScroll}><div className="in gut list">

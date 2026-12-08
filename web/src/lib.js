@@ -21,7 +21,7 @@ export const T = ru ? {
   newChat: p => 'Открыть новый чат ' + p, noMatch: 'Такого номера ещё нет — начните чат первым',
   profMsgs: (n, p) => n + ' ' + plural(n, 'сообщение', 'сообщения', 'сообщений') + ' · ' + p + ' ' + plural(p, 'номер', 'номера', 'номеров'), profNone: 'Профиль не найден', myMsgs: 'Мои сообщения', profNote: 'Здесь видны все сообщения под этим ником. Анонимные сообщения ни с кем не связаны.',
   nickWait: t => 'Сменить ник можно ' + t, nickNow: 'Сменить ник можно раз в сутки.',
-  install: 'Установить', later: 'Не сейчас', installPitch: 'Иконка на экране телефона и уведомления о сообщениях по вашим номерам.', installTitle: 'Установить Traffic.Chat', installed: 'Приложение установлено', close: 'Понятно',
+  thanks: 'Спасибо', noThanks: 'Не спасибо', install: 'Установить', later: 'Не сейчас', installPitch: 'Иконка на экране телефона и уведомления о сообщениях по вашим номерам.', installTitle: 'Установить Traffic.Chat', installed: 'Приложение установлено', close: 'Понятно',
   iosSteps: ['Нажмите кнопку «Поделиться» внизу Safari (квадрат со стрелкой вверх).', 'Пролистайте и выберите «На экран Домой».', 'Нажмите «Добавить». Иконка Traffic.Chat появится на экране телефона.'],
   iosNotSafari: 'Откройте traffic.chat в Safari: на iPhone установить приложение можно только из Safari.',
   otherSteps: ['Откройте меню браузера (⋮ или ⋯).', 'Выберите «Установить приложение» или «Добавить на главный экран».', 'Подтвердите. Иконка Traffic.Chat появится рядом с другими приложениями.'],
@@ -45,7 +45,7 @@ export const T = ru ? {
   newChat: p => 'Start a new chat ' + p, noMatch: 'No chats yet for this plate — start the first one',
   profMsgs: (n, p) => n + ' message' + (n == 1 ? '' : 's') + ' · ' + p + ' plate' + (p == 1 ? '' : 's'), profNone: 'Profile not found', myMsgs: 'My messages', profNote: 'All messages posted under this nickname. Anonymous messages are never linked to anyone.',
   nickWait: t => 'You can change it again ' + t, nickNow: 'You can change it once a day.',
-  install: 'Install', later: 'Not now', installPitch: 'An icon on your home screen and notifications for the plates you follow.', installTitle: 'Install Traffic.Chat', installed: 'App installed', close: 'Got it',
+  thanks: 'Thanks', noThanks: 'No thanks', install: 'Install', later: 'Not now', installPitch: 'An icon on your home screen and notifications for the plates you follow.', installTitle: 'Install Traffic.Chat', installed: 'App installed', close: 'Got it',
   iosSteps: ['Tap the Share button at the bottom of Safari (square with an up arrow).', 'Scroll and choose “Add to Home Screen”.', 'Tap “Add”. The Traffic.Chat icon appears on your home screen.'],
   iosNotSafari: 'Open traffic.chat in Safari: on iPhone, apps can only be installed from Safari.',
   otherSteps: ['Open the browser menu (⋮ or ⋯).', 'Choose “Install app” or “Add to Home screen”.', 'Confirm. The Traffic.Chat icon appears with your other apps.'],
@@ -152,4 +152,15 @@ export async function testPush() {
   if (r !== 'ok') return r;
   const res = await fetch('/api/push-test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device }) }).catch(() => null);
   return res && res.ok ? 'sent' : 'failed';
+}
+
+// Plate votes: one per device per plate, stored locally to show which one I picked.
+export const myVotes = ls.get('pc_votes', {});
+export async function sendVote(plate, v) {
+  const cur = myVotes[plate] || 0, next = cur === v ? 0 : v;
+  const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plate, device, v: next }) }).then(r => r.json()).catch(() => null);
+  if (!r || !r.votes) return null;
+  if (next) myVotes[plate] = next; else delete myVotes[plate];
+  ls.set('pc_votes', myVotes);
+  return r.votes;
 }
