@@ -140,9 +140,8 @@ async function notify(env, plate, fromDevice, m) {
   if (!env.VAPID_JWK) return;
   const { results } = await env.DB.prepare("SELECT p.* FROM subs s JOIN push_subs p ON p.device = s.device WHERE s.plate = ? AND s.device != ? LIMIT 500").bind(plate, fromDevice).all();
   await Promise.all(results.map((p) => {
-    const ru = (p.lang || "").startsWith("ru");
-    const body = m.kind === "audio" ? (ru ? "🎤 Голосовое сообщение" : "🎤 Voice message") : m.kind === "emoji" ? (EMO_CHAR[m.text] || "🙂") : m.text;
-    const payload = JSON.stringify({ title: (ru ? "Новое сообщение · " : "New message · ") + plate, body: m.nick ? m.nick + ": " + body : body, plate, url: "/" + plate, id: m.id });
+    const body = m.kind === "audio" ? "🎤 Voice message" : m.kind === "emoji" ? (EMO_CHAR[m.text] || "🙂") : m.text;
+    const payload = JSON.stringify({ title: "New message · " + plate, body: m.nick ? m.nick + ": " + body : body, plate, url: "/" + plate, id: m.id });
     return sendPush(env, p, payload);
   }));
 }
@@ -151,8 +150,7 @@ async function pushTest(req, env) {
   const { device } = await req.json().catch(() => ({}));
   const p = device && await env.DB.prepare("SELECT * FROM push_subs WHERE device = ?").bind(String(device).slice(0, 64)).first();
   if (!p) return json({ error: "no_subscription" }, 404);
-  const ru = (p.lang || "").startsWith("ru");
-  const r = await sendPush(env, p, JSON.stringify({ title: "Traffic.Chat", body: ru ? "Тестовое уведомление: всё работает ✅" : "Test notification: it works ✅", plate: "", url: "/" }));
+  const r = await sendPush(env, p, JSON.stringify({ title: "Traffic.Chat", body: "Test notification: it works ✅", plate: "", url: "/" }));
   return json(r, r.status >= 200 && r.status < 300 ? 200 : 502);
 }
 
@@ -643,7 +641,7 @@ const HTML = __HTML__;
 const MANIFEST = JSON.stringify({
   name: "Traffic.Chat", short_name: "Traffic.Chat", start_url: "/", scope: "/", display: "standalone",
   background_color: "#0f1114", theme_color: "#0f1114",
-  description: "Анонимный чат по номеру машины",
+  description: "Message any driver by licence plate",
   icons: [
     { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
     { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
@@ -652,7 +650,7 @@ const MANIFEST = JSON.stringify({
 });
 const SW = `self.addEventListener('install',e=>self.skipWaiting());
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
-self.addEventListener('fetch',e=>{if(e.request.mode==='navigate'){e.respondWith(fetch(e.request).catch(()=>new Response('<h1 style="font-family:sans-serif">Нет сети / Offline</h1>',{headers:{'content-type':'text/html; charset=utf-8'}})))}});
+self.addEventListener('fetch',e=>{if(e.request.mode==='navigate'){e.respondWith(fetch(e.request).catch(()=>new Response('<h1 style="font-family:sans-serif">Offline</h1>',{headers:{'content-type':'text/html; charset=utf-8'}})))}});
 self.addEventListener('push',e=>{let d={};try{d=e.data.json()}catch(x){}
  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{
   if(d.plate&&cs.some(c=>c.visibilityState==='visible'&&new URL(c.url).pathname==='/'+d.plate))return;

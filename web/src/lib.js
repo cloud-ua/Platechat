@@ -1,33 +1,9 @@
-export const ru = (navigator.language || '').toLowerCase().startsWith('ru');
-document.documentElement.lang = ru ? 'ru' : 'en';
+export const ru = false;
+document.documentElement.lang = 'en';
 
 const plural = (n, a, b, c) => n % 10 == 1 && n % 100 != 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c;
 
-export const T = ru ? {
-  lead: 'Номер машины — это чат. Введите номер, чтобы читать и писать.',
-  hint: 'Слитно: буквы, потом цифры', subs: 'Я слежу', recent: 'Сейчас пишут', none: 'Пока никто ничего не написал. Будьте первым.',
-  ago: s => s < 10 ? 'только что' : s < 60 ? s + ' сек назад' : s < 3600 ? Math.floor(s / 60) + ' мин назад' : s < 86400 ? Math.floor(s / 3600) + ' ч назад' : Math.floor(s / 86400) + ' дн назад',
-  msgs: n => n + ' ' + plural(n, 'сообщение', 'сообщения', 'сообщений'),
-  followers: n => n + ' ' + plural(n, 'подписчик', 'подписчика', 'подписчиков'),
-  sub: 'Следить', subbed: 'Вы следите', subHint: 'Нажмите «Следить», чтобы получать уведомления', subHintOn: 'Уведомления включены', pushTest: 'Проверить', pushSent: 'Тестовое уведомление отправлено. Если оно не пришло, проверьте, разрешены ли уведомления для браузера в настройках телефона.', pushFail: 'Не удалось отправить уведомление', hintIOS: 'На iPhone уведомления приходят только в установленном приложении — нажмите «Установить»', hintDenied: 'Уведомления запрещены в настройках браузера', hintNoPush: 'Этот браузер не поддерживает уведомления', hintAsk: 'Разрешите уведомления', back: 'Назад', writeTo: 'Вы пишете машине', chatOf: 'Чат машины',
-  ph: 'Написать машине…', anon: 'Аноним', you: 'Вы', report: 'Пожаловаться', sure: 'Точно?', reported: 'Жалоба отправлена', del: 'Удалить',
-  older: 'Показать ранние', bad: 'Номер: буквы и цифры, например A12345', slow: 'Слишком часто, подождите пару секунд', long: 'Не больше 160 символов',
-  err: 'Не получилось, попробуйте ещё раз', recog: 'Распознаю номер…', recogOk: 'Номер определён, проверьте его', recogNo: 'Номер не виден, введите вручную',
-  mic: 'Нет доступа к микрофону', cancel: 'Отмена', send: 'Отправить', yest: 'вчера',
-  empty: 'Здесь пока тихо', emptySub: 'Напишите первое сообщение этой машине.',
-  newFor: p => 'Новое сообщение для ' + p, subOn: 'Вы следите за номером. Новые сообщения придут уведомлением.',
-  nickTitle: 'Ваш ник', nickHint: 'Необязательно. Показывается на ваших сообщениях вместо «Аноним». Менять можно раз в сутки.', nickPh: 'Например, Белая Камри', nickSave: 'Сохранить', nickClear: 'Писать анонимно', nickSet: 'Задать ник', nickAs: 'как', nickBad: 'Ник: от 2 до 24 символов', nickTaken: 'Этот ник уже занят, выберите другой', nickSaved: 'Ник сохранён',
-  carAdd: 'Добавить марку, модель, год, цвет', carTitle: 'Описание машины', make: 'Марка', model: 'Модель', year: 'Год', color: 'Цвет', none_: 'Не указано', other: 'Другая', carSave: 'Сохранить', carClear: 'Очистить', carSaved: 'Описание сохранено', carNote: 'Все поля необязательные. Описание видно всем, кто открывает номер.',
-  newChat: p => 'Открыть новый чат ' + p, noMatch: 'Такого номера ещё нет — начните чат первым',
-  profMsgs: (n, p) => n + ' ' + plural(n, 'сообщение', 'сообщения', 'сообщений') + ' · ' + p + ' ' + plural(p, 'номер', 'номера', 'номеров'), profNone: 'Профиль не найден', myMsgs: 'Мои сообщения', profNote: 'Здесь видны все сообщения под этим ником. Анонимные сообщения ни с кем не связаны.',
-  nickWait: t => 'Сменить ник можно ' + t, nickNow: 'Сменить ник можно раз в сутки.',
-  thanks: 'Спасибо', noThanks: 'Не спасибо', legal: 'Условия и конфиденциальность', mcpLink: 'MCP для ИИ-агентов', install: 'Установить', later: 'Не сейчас', installPitch: 'Иконка на экране телефона и уведомления о сообщениях по вашим номерам.', installTitle: 'Установить Traffic.Chat', installed: 'Приложение установлено', close: 'Понятно',
-  iosSteps: ['Нажмите кнопку «Поделиться» внизу Safari (квадрат со стрелкой вверх).', 'Пролистайте и выберите «На экран Домой».', 'Нажмите «Добавить». Иконка Traffic.Chat появится на экране телефона.'],
-  iosNotSafari: 'Откройте traffic.chat в Safari: на iPhone установить приложение можно только из Safari.',
-  otherSteps: ['Откройте меню браузера (⋮ или ⋯).', 'Выберите «Установить приложение» или «Добавить на главный экран».', 'Подтвердите. Иконка Traffic.Chat появится рядом с другими приложениями.'],
-  pushDenied: 'Уведомления запрещены в настройках браузера. Пока приложение открыто, сообщения придут со звуком.', pushIOS: 'На iPhone уведомления работают, если добавить приложение на экран «Домой»: Поделиться → На экран Домой.',
-  note: 'Без регистрации. Все сообщения анонимные и видны всем, кто откроет номер. Сообщения с тремя жалобами скрываются.',
-} : {
+export const T = {
   lead: 'A plate number is a chat. Enter one to read and write.',
   hint: 'No spaces: letters, then digits', subs: 'Following', recent: 'Latest activity', none: 'Nothing here yet. Be the first.',
   ago: s => s < 10 ? 'just now' : s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : s < 86400 ? Math.floor(s / 3600) + 'h ago' : Math.floor(s / 86400) + 'd ago',
@@ -72,7 +48,7 @@ export const mine = new Set(ls.get('pc_mine', []));
 export const addMine = id => { mine.add(id); ls.set('pc_mine', [...mine].slice(-500)); };
 
 export function fmtTime(t) {
-  const d = new Date(t), n = new Date(), loc = ru ? 'ru-RU' : 'en-GB';
+  const d = new Date(t), n = new Date(), loc = 'en-GB';
   const hm = d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' });
   if (d.toDateString() === n.toDateString()) return hm;
   const y = new Date(n); y.setDate(n.getDate() - 1);
@@ -139,7 +115,7 @@ export const colorOf = k => COLORS.find(c => c[0] === k);
 export const carText = car => {
   if (!car) return '';
   const c = colorOf(car.color);
-  return [[car.make, car.model].filter(Boolean).join(' '), car.year, c ? c[ru ? 2 : 3] : null].filter(Boolean).join(' · ');
+  return [[car.make, car.model].filter(Boolean).join(' '), car.year, c ? c[3] : null].filter(Boolean).join(' · ');
 };
 
 export function pushState() {

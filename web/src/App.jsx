@@ -147,7 +147,7 @@ function CarSheet({ plate, car, setCar, close, toast }) {
         <label>{T.year}<select value={year} onChange={e => setYear(e.target.value)}>
           <option value="">{T.none_}</option>{YEARS.map(y => <option key={y}>{y}</option>)}</select></label>
         <label>{T.color}<select value={color} onChange={e => setColor(e.target.value)}>
-          <option value="">{T.none_}</option>{COLORS.map(c => <option key={c[0]} value={c[0]}>{c[document.documentElement.lang === 'ru' ? 2 : 3]}</option>)}</select></label>
+          <option value="">{T.none_}</option>{COLORS.map(c => <option key={c[0]} value={c[0]}>{c[3]}</option>)}</select></label>
       </div>
       <div className="swatches">{COLORS.map(c => <button type="button" key={c[0]} aria-label={c[3]} className={color === c[0] ? 'on' : ''} style={{ background: c[1] }} onClick={() => setColor(color === c[0] ? '' : c[0])} />)}</div>
       <button className="ok" disabled={busy}>{T.carSave}</button>
