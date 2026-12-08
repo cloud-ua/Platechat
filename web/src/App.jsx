@@ -132,7 +132,7 @@ function Home({ go, toast, home, subs, ago }) {
       <div className="bar"><span className="brand"><i />Drivers Chat</span><Install toast={toast} /></div>
       <p className="lead">{T.lead}</p>
       <form className="find" onSubmit={submit} autoComplete="off">
-        <label className="plate"><b>UAE<br />#</b>
+        <label className="plate"><b>Plate<br />#</b>
           <input value={val} onChange={e => setVal(norm(e.target.value))} inputMode="text" autoCapitalize="characters" spellCheck="false" maxLength={10} placeholder="A12345" aria-label={T.hint} /></label>
         <button type="button" className="ib" onClick={() => file.current.click()} disabled={busy} aria-label="Photo">{Ico.cam}</button>
         <button className="ib go" aria-label="Open">{Ico.go}</button>
@@ -244,7 +244,7 @@ function Chat({ plate, go, toast, subs, saveSubs }) {
         <button className={'fol' + (subbed ? ' on' : '')} onClick={toggleSub}>{subbed ? T.subbed + ' ✓' : T.sub}</button></span>
       </div>
       <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}<span className={'hintf' + (subbed ? ' on' : '')}>{subbed ? '🔔 ' + T.subHintOn : '🔔 ' + T.subHint}</span></p>
-      <div className="plate"><b>UAE<br />#</b><span>{plate}</span></div>
+      <div className="plate"><b>Plate<br />#</b><span>{plate}</span></div>
     </div></header>
     <main ref={main} onScroll={onScroll}><div className="in gut list">
       {hasOlder && <button className="more" onClick={older}>{T.older}</button>}
