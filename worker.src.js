@@ -1,4 +1,4 @@
-// Drivers Chat worker: API + PWA shell. Bindings: DB (D1), MEDIA (KV), AI, secrets ADMIN_KEY and VAPID_JWK
+// Chat to Driver worker: API + PWA shell. Bindings: DB (D1), MEDIA (KV), AI, secrets ADMIN_KEY and VAPID_JWK
 const RE_PLATE = /^[A-Z0-9]{2,10}$/;
 const norm = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -202,7 +202,7 @@ async function media(env, key) {
 const ICONS = __ICONS__;
 const HTML = __HTML__;
 const MANIFEST = JSON.stringify({
-  name: "Drivers Chat", short_name: "Drivers Chat", start_url: "/", scope: "/", display: "standalone",
+  name: "Chat to Driver", short_name: "Chat to Driver", start_url: "/", scope: "/", display: "standalone",
   background_color: "#0f1114", theme_color: "#0f1114",
   description: "Анонимный чат по номеру машины",
   icons: [
@@ -217,7 +217,7 @@ self.addEventListener('fetch',e=>{if(e.request.mode==='navigate'){e.respondWith(
 self.addEventListener('push',e=>{let d={};try{d=e.data.json()}catch(x){}
  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{
   if(cs.some(c=>c.visibilityState==='visible'&&new URL(c.url).pathname==='/'+d.plate))return;
-  return self.registration.showNotification(d.title||'Drivers Chat',{body:d.body||'',tag:'dc-'+d.plate,renotify:true,icon:'/icon-192.png',badge:'/icon-192.png',data:{url:d.url||'/'}});}));});
+  return self.registration.showNotification(d.title||'Chat to Driver',{body:d.body||'',tag:'dc-'+d.plate,renotify:true,icon:'/icon-192.png',badge:'/icon-192.png',data:{url:d.url||'/'}});}));});
 self.addEventListener('notificationclick',e=>{e.notification.close();const u=(e.notification.data&&e.notification.data.url)||'/';
  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{for(const c of cs){if('focus' in c){c.navigate(u);return c.focus();}}return self.clients.openWindow(u);}));});`;
 

@@ -129,7 +129,7 @@ function Home({ go, toast, home, subs, ago }) {
 
   return <>
     <header className="gut"><div className="in">
-      <div className="bar"><span className="brand"><i />Drivers Chat</span><Install toast={toast} /></div>
+      <div className="bar"><span className="brand"><i />Chat to Driver</span><Install toast={toast} /></div>
       <p className="lead">{T.lead}</p>
       <form className="find" onSubmit={submit} autoComplete="off">
         <label className="plate"><b>Plate<br />#</b>
