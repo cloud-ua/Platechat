@@ -97,7 +97,7 @@ let vapidKey = null;
 async function vapidAuth(env, endpoint) {
   if (!vapidKey) vapidKey = await crypto.subtle.importKey("jwk", JSON.parse(env.VAPID_JWK), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   const head = b64u(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
-  const body = b64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: "https://mtdubai.com" })));
+  const body = b64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: "https://traffic.chat" })));
   const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, vapidKey, enc.encode(head + "." + body)));
   return "vapid t=" + head + "." + body + "." + b64u(sig) + ", k=" + VAPID_PUBLIC;
 }
