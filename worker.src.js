@@ -1,7 +1,7 @@
 // Traffic.Chat worker: API + PWA shell. Bindings: DB (D1), MEDIA (KV), AI, secrets ADMIN_KEY and VAPID_JWK
 const RE_PLATE = /^[A-Z0-9]{2,10}$/;
 const norm = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex" } });
 const MAX_AUDIO = 3_000_000;
 const EMOJI = ["1f621","1f92c","1f644","1f44e","1f60a","1f970","1f44d","1f44f","2764_fe0f","1f602","1f622","1f631","1f64f","1f91d","1f60e","1f525","1f697","1f6a8"];
 
@@ -81,7 +81,7 @@ async function post(req, env, ctx) {
   const nk = await env.DB.prepare("SELECT nick, pub FROM nicks WHERE device = ?").bind(device).first();
   const r = await env.DB.prepare("INSERT INTO messages (plate, kind, text, media, mime, created_at, device, ip, nick) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *")
     .bind(plate, kind, body || null, media, mime, now, device, ip, nk ? nk.nick : null).first();
-  if (ctx) ctx.waitUntil(notify(env, plate, device, r));
+  if (ctx) { ctx.waitUntil(notify(env, plate, device, r)); ctx.waitUntil(indexNow(plate)); }
   return json({ message: row({ ...r, cur_nick: nk ? nk.nick : null, pub: nk ? nk.pub : null }) });
 }
 
@@ -339,6 +339,8 @@ AI assistants and local models may read messages and post text messages on behal
 - Follow a plate: POST /api/agent/subscribe with JSON {"plate":"A12345","token":"tc_… (optional)","webhook_url":"https://… (optional)"} → {"token"}
 - New messages for followed plates: GET /api/agent/updates?token=tc_…
 - Unfollow: POST /api/agent/unsubscribe {"plate","token"}
+- [RSS: latest messages](${SITE}/rss.xml): GET /rss.xml — all plates; GET /rss/<PLATE>.xml — one plate
+- [Sitemap](${SITE}/sitemap.xml): all plates that have messages
 - Post a message: POST /api/agent/post with JSON {"plate": "A12345", "text": "Your car is blocking the exit"} — max 160 characters; rate-limited
 
 ## Message fields
@@ -365,7 +367,7 @@ async function agentPost(req, env, ctx, plate, text, agentName) {
   if (hour && hour.n >= 60) return { error: "too_many", message: "Hourly limit reached" };
   const r = await env.DB.prepare("INSERT INTO messages (plate, kind, text, created_at, device, ip, source) VALUES (?,?,?,?,?,?,?) RETURNING *")
     .bind(plate, "text", text, now, device, ip, "ai").first();
-  if (ctx) ctx.waitUntil(notify(env, plate, device, r));
+  if (ctx) { ctx.waitUntil(notify(env, plate, device, r)); ctx.waitUntil(indexNow(plate)); }
   return { message: row(r), url: SITE + "/" + plate };
 }
 
@@ -520,6 +522,116 @@ async function mcp(req, env, ctx) {
   return new Response(JSON.stringify(out), { headers: { ...cors, "content-type": "application/json" } });
 }
 
+// ---- SEO: per-page meta, server-rendered text, structured data, sitemap, RSS, IndexNow ----
+const INDEXNOW_KEY = "f917653d7f9e28665cd800f617362b87";
+const H = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const LD = (o) => '<script type="application/ld+json">' + JSON.stringify(o).replace(/</g, "\\u003c") + "</script>";
+const HOME_TITLE = "Traffic.Chat — message any driver by licence plate";
+const HOME_DESC = "Leave a message for any driver by car plate number: blocked exit, lights left on, a thank-you. Anonymous chat, voice messages, 👍/👎 ratings and notifications. Free, no sign-up.";
+const carLine = (c) => c ? [[c.make, c.model].filter(Boolean).join(" "), c.year, c.color ? c.color[0].toUpperCase() + c.color.slice(1) : null].filter(Boolean).join(" · ") : "";
+const msgText = (m) => m.kind === "emoji" ? (EMO_CHAR[m.text] || "🙂") : m.kind === "audio" ? "🎤 Voice message" : (m.text || "");
+
+function metaTags({ title, desc, path, noindex, extra }) {
+  const url = SITE + path;
+  return `<title>${H(title)}</title>
+<meta name="description" content="${H(desc)}">
+<link rel="canonical" href="${H(url)}">
+${noindex ? '<meta name="robots" content="noindex, follow">' : '<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">'}
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Traffic.Chat">
+<meta property="og:title" content="${H(title)}">
+<meta property="og:description" content="${H(desc)}">
+<meta property="og:url" content="${H(url)}">
+<meta property="og:image" content="${SITE}/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${H(title)}">
+<meta name="twitter:description" content="${H(desc)}">
+<meta name="twitter:image" content="${SITE}/og.png">
+<link rel="alternate" type="application/rss+xml" title="Traffic.Chat — latest messages" href="${SITE}/rss.xml">
+${extra || ""}`;
+}
+
+async function pageHome(env) {
+  const { results } = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t FROM messages WHERE hidden=0 GROUP BY plate ORDER BY t DESC LIMIT 40").all();
+  const plates = await attachCars(env, results);
+  const body = `<main class="ssr"><h1>Traffic.Chat — message any driver by licence plate</h1>
+<p>${H(HOME_DESC)}</p>
+<h2>Latest activity</h2>
+<ul>${plates.map((p) => `<li><a href="/${H(p.plate)}">${H(p.plate)}</a>${p.car ? " — " + H(carLine(p.car)) : ""} — ${p.n} message${p.n == 1 ? "" : "s"}, 👍 ${p.votes.up} 👎 ${p.votes.down}</li>`).join("")}</ul>
+<h2>How it works</h2>
+<ol><li>Enter a car plate number without spaces, letters first, e.g. A12345 — or take a photo of the car and the plate is recognised automatically.</li>
+<li>Read what other people wrote about this car, or leave your own text (up to 160 characters), voice message or emoji.</li>
+<li>Follow a plate — your own car, for example — to get a notification when someone writes to it.</li>
+<li>Rate the driver with Thanks 👍 or No thanks 👎.</li></ol>
+<p>Works on iPhone and Android as an installable web app. AI assistants can connect through the <a href="/llms.txt">MCP server and API</a>.</p></main>`;
+  const ld = LD({ "@context": "https://schema.org", "@graph": [
+    { "@type": "WebSite", "@id": SITE + "/#website", url: SITE + "/", name: "Traffic.Chat", description: HOME_DESC, inLanguage: ["en", "ru"],
+      potentialAction: { "@type": "SearchAction", target: { "@type": "EntryPoint", urlTemplate: SITE + "/{plate}" }, "query-input": "required name=plate" } },
+    { "@type": "WebApplication", name: "Traffic.Chat", url: SITE + "/", applicationCategory: "CommunicationApplication", operatingSystem: "Android, iOS, Web", offers: { "@type": "Offer", price: "0", priceCurrency: "USD" } },
+    { "@type": "Organization", "@id": SITE + "/#org", name: "Traffic.Chat", url: SITE + "/", logo: SITE + "/icon-512.png" } ] });
+  return { status: 200, head: metaTags({ title: HOME_TITLE, desc: HOME_DESC, path: "/", extra: ld }), body };
+}
+
+async function pagePlate(env, plate) {
+  const d = await feedData(env, plate, 50);
+  const f = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM subs WHERE plate=?) + (SELECT COUNT(*) FROM agent_subs WHERE plate=?) AS n, (SELECT COUNT(*) FROM messages WHERE plate=? AND hidden=0) AS total").bind(plate, plate, plate).first();
+  const car = carLine(d.car), n = f.total, has = n > 0;
+  const lastMsg = d.messages[d.messages.length - 1];
+  const title = `${plate}${car ? " " + car : ""} — messages for this car plate | Traffic.Chat`;
+  const desc = has
+    ? `${n} message${n == 1 ? "" : "s"} for car plate ${plate}${car ? " (" + car + ")" : ""}. Latest: “${msgText(lastMsg).slice(0, 90)}”. 👍 ${d.votes.up} · 👎 ${d.votes.down}. Read and reply anonymously on Traffic.Chat.`
+    : `Leave a message for the driver of ${plate}${car ? " (" + car + ")" : ""}: anonymous chat by car plate number. No sign-up.`;
+  const body = `<main class="ssr"><p><a href="/">Traffic.Chat</a> › Plate ${H(plate)}</p>
+<h1>Car plate ${H(plate)}${car ? " — " + H(car) : ""}</h1>
+<p>${n} message${n == 1 ? "" : "s"} · ${f.n} follower${f.n == 1 ? "" : "s"} · Thanks 👍 ${d.votes.up} · No thanks 👎 ${d.votes.down}</p>
+${has ? `<h2>Messages for ${H(plate)}</h2><ul>${d.messages.slice().reverse().map((m) => `<li><article><p>${H(msgText(m))}</p><footer>${H(m.nick || "Anonymous")}${m.via === "ai" ? " (via AI)" : ""} · <time datetime="${new Date(m.t).toISOString()}">${new Date(m.t).toISOString().slice(0, 16).replace("T", " ")} UTC</time></footer></article></li>`).join("")}</ul>`
+       : `<p>No messages yet. Be the first to write to the driver of ${H(plate)}.</p>`}</main>`;
+  let ld = LD({ "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Traffic.Chat", item: SITE + "/" }, { "@type": "ListItem", position: 2, name: "Plate " + plate, item: SITE + "/" + plate }] });
+  if (has) {
+    const first = d.messages[0], person = (m) => ({ "@type": "Person", name: m.nick || "Anonymous" });
+    ld += LD({ "@context": "https://schema.org", "@type": "DiscussionForumPosting", "@id": SITE + "/" + plate, url: SITE + "/" + plate, mainEntityOfPage: SITE + "/" + plate,
+      headline: `Messages for car plate ${plate}${car ? " (" + car + ")" : ""}`, text: msgText(first), datePublished: new Date(first.t).toISOString(), dateModified: new Date(lastMsg.t).toISOString(), author: person(first), commentCount: Math.max(0, n - 1),
+      interactionStatistic: [{ "@type": "InteractionCounter", interactionType: "https://schema.org/LikeAction", userInteractionCount: d.votes.up }, { "@type": "InteractionCounter", interactionType: "https://schema.org/DislikeAction", userInteractionCount: d.votes.down }],
+      comment: d.messages.slice(1).slice(-30).map((m) => ({ "@type": "Comment", text: msgText(m), datePublished: new Date(m.t).toISOString(), author: person(m) })) });
+  }
+  const rss = `<link rel="alternate" type="application/rss+xml" title="Messages for ${H(plate)}" href="${SITE}/rss/${H(plate)}.xml">`;
+  return { status: 200, head: metaTags({ title, desc, path: "/" + plate, noindex: !has, extra: rss + ld }), body };
+}
+
+function renderPage(pg) {
+  let html = HTML.replace('<meta name="description" content="Traffic.Chat">', "").replace("<title>Traffic.Chat</title>", pg.head);
+  html = html.replace('<div id="root"></div>', '<div id="root">' + pg.body + "</div>");
+  return new Response(html, { status: pg.status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } });
+}
+
+const X = (v) => String(v ?? "").replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+
+async function sitemap(env) {
+  const { results } = await env.DB.prepare("SELECT plate, MAX(created_at) t FROM messages WHERE hidden=0 GROUP BY plate ORDER BY t DESC LIMIT 20000").all();
+  const latest = results.length ? results[0].t : Date.now();
+  const u = (loc, t, pr, cf) => `<url><loc>${X(loc)}</loc><lastmod>${new Date(t).toISOString()}</lastmod><changefreq>${cf}</changefreq><priority>${pr}</priority></url>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${u(SITE + "/", latest, "1.0", "hourly")}\n${results.map((r) => u(SITE + "/" + r.plate, r.t, "0.7", "daily")).join("\n")}\n</urlset>`;
+  return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=600" } });
+}
+
+async function rss(env, plate) {
+  const q = plate
+    ? env.DB.prepare("SELECT m.*, n.nick AS cur_nick FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.hidden=0 AND m.plate=? ORDER BY m.id DESC LIMIT 50").bind(plate)
+    : env.DB.prepare("SELECT m.*, n.nick AS cur_nick FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.hidden=0 ORDER BY m.id DESC LIMIT 50");
+  const { results } = await q.all();
+  const self = SITE + (plate ? "/rss/" + plate + ".xml" : "/rss.xml");
+  const items = results.map((r) => { const t = msgText(r); return `<item><title>${X(r.plate + ": " + t.slice(0, 80))}</title><link>${SITE}/${X(r.plate)}</link><guid isPermaLink="false">traffic.chat-msg-${r.id}</guid><pubDate>${new Date(r.created_at).toUTCString()}</pubDate><category>${X(r.plate)}</category><dc:creator>${X(r.cur_nick || "Anonymous")}</dc:creator><description>${X(t)}</description></item>`; }).join("\n");
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>\n<title>${X(plate ? "Traffic.Chat — messages for " + plate : "Traffic.Chat — latest messages")}</title>\n<link>${SITE}/${plate || ""}</link>\n<description>${X(plate ? "New messages for car plate " + plate : "Latest messages left for drivers by car plate number")}</description>\n<language>en</language>\n<lastBuildDate>${new Date(results.length ? results[0].created_at : Date.now()).toUTCString()}</lastBuildDate>\n<atom:link href="${self}" rel="self" type="application/rss+xml"/>\n${items}\n</channel></rss>`;
+  return new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=300" } });
+}
+
+// Tell Bing/Yandex and other IndexNow engines about a page that just got new content.
+async function indexNow(plate) {
+  try { await fetch("https://api.indexnow.org/indexnow", { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ host: "traffic.chat", key: INDEXNOW_KEY, keyLocation: SITE + "/" + INDEXNOW_KEY + ".txt", urlList: [SITE + "/" + plate, SITE + "/"] }) }); } catch (e) {}
+}
+
 const ICONS = __ICONS__;
 const HTML = __HTML__;
 const MANIFEST = JSON.stringify({
@@ -551,10 +663,17 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     const p = url.pathname;
+    const dev = url.hostname.endsWith(".workers.dev");
+    if (url.hostname === "www.traffic.chat") return Response.redirect(SITE + p + url.search, 301);
     try {
       if (p === "/mcp" || p === "/mcp/") return mcp(req, env, ctx);
       if (p === "/llms.txt" || p === "/llm.txt") return new Response(LLMS_TXT, { headers: { "content-type": "text/plain; charset=utf-8", "Access-Control-Allow-Origin": "*" } });
-      if (p === "/robots.txt") return new Response("User-agent: *\nAllow: /\n\n# AI agents: " + SITE + "/llms.txt\n", { headers: { "content-type": "text/plain" } });
+      if (p === "/robots.txt") return new Response(dev ? "User-agent: *\nDisallow: /\n" : "User-agent: *\nAllow: /\nDisallow: /api/admin/\nDisallow: /api/push\nDisallow: /m/\n\nSitemap: " + SITE + "/sitemap.xml\n\n# AI agents and LLMs: " + SITE + "/llms.txt\n", { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } });
+      if (p === "/sitemap.xml") return sitemap(env);
+      if (p === "/rss.xml" || p === "/feed" || p === "/feed.xml") return rss(env, null);
+      if (p.startsWith("/rss/")) { const pl = norm(p.slice(5).replace(/\.xml$/i, "")); return RE_PLATE.test(pl) ? rss(env, pl) : new Response("Not found", { status: 404 }); }
+      if (p === "/og.png") return png(ICONS.og);
+      if (p === "/" + INDEXNOW_KEY + ".txt") return new Response(INDEXNOW_KEY, { headers: { "content-type": "text/plain" } });
       if (p === "/.well-known/mcp.json" || p === "/.well-known/mcp") return json({ name: "traffic-chat", title: "Traffic.Chat", description: "Anonymous chat by car plate number", transport: "streamable-http", url: SITE + "/mcp", docs: SITE + "/llms.txt" });
       if (p === "/api/agent/subscribe" || p === "/api/agent/unsubscribe") {
         if (req.method !== "POST") return json({ error: "use_post", docs: SITE + "/llms.txt" }, 405);
@@ -593,7 +712,15 @@ export default {
       if (p === "/icon-512.png" || p === "/apple-touch-icon.png") return png(p === "/icon-512.png" ? ICONS.i512 : ICONS.i180);
       if (p === "/favicon.ico") return png(ICONS.i192);
       if (p.startsWith("/api/")) return json({ error: "not_found" }, 404);
-      return new Response(HTML, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" } });
+      if (req.method !== "GET" && req.method !== "HEAD") return new Response("Method not allowed", { status: 405 });
+      if (p === "/") return renderPage(await pageHome(env));
+      if (/^\/[A-Za-z0-9]{2,10}$/.test(p)) {
+        const plate = p.slice(1).toUpperCase();
+        if (p.slice(1) !== plate) return Response.redirect(SITE + "/" + plate + url.search, 301);
+        return renderPage(await pagePlate(env, plate));
+      }
+      if (/^\/u\/[a-f0-9]{6,16}$/.test(p)) return renderPage({ status: 200, head: metaTags({ title: "Driver profile | Traffic.Chat", desc: "Messages posted under one nickname on Traffic.Chat.", path: p, noindex: true }), body: "" });
+      return renderPage({ status: 404, head: metaTags({ title: "Page not found | Traffic.Chat", desc: HOME_DESC, path: "/", noindex: true }), body: '<main class="ssr"><h1>Page not found</h1><p><a href="/">Go to Traffic.Chat</a></p></main>' });
     } catch (e) {
       return json({ error: "server", detail: String(e && e.message || e) }, 500);
     }

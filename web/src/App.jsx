@@ -70,6 +70,7 @@ export default function App() {
     return () => { clearInterval(iv); clearInterval(iv2); document.removeEventListener('visibilitychange', vis); };
   }, [loadHome]);
   useEffect(() => { if (!plate && !uid) loadHome(); }, [plate, uid, loadHome]);
+  useEffect(() => { document.title = plate ? plate + ' — messages for this car plate | Traffic.Chat' : uid ? 'Driver profile | Traffic.Chat' : 'Traffic.Chat — message any driver by licence plate'; }, [plate, uid]);
   useEffect(() => { try { (window.dataLayer = window.dataLayer || []).push({ event: 'page_view', page_path: location.pathname, page_location: location.href, page_title: document.title }); } catch (e) {} }, [plate, uid]);
   useEffect(() => { enablePush(false); }, []);
 

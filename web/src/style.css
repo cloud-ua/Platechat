@@ -171,3 +171,8 @@ form.find{position:relative}
 .car1{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);font-size:14px}
 .ago2{width:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .n{align-items:stretch;min-width:0}
+.ssr{max-width:720px;margin:0 auto;padding:20px 16px;overflow:auto;height:100%}
+.ssr h1{font:700 30px/1.15 "Barlow Condensed",sans-serif}
+.ssr a{color:var(--red)}
+.ssr li{margin-bottom:8px}
+.ssr footer{font-size:13px;color:var(--mute)}

@@ -6,7 +6,8 @@ admin.key
 /worker.js
 /worker.mjs
 /index.html
-/mkicons.cjs
+mkicons.cjs
 .wrangler/
 dubaimassagetreat-spa/
 vapid.json
+mkog.cjs
