@@ -170,11 +170,35 @@ function PlateRow({ p, ago, unread, go }) {
   </button>;
 }
 
+const hl = (plate, q) => { const i = q ? plate.indexOf(q) : -1; return i < 0 ? plate : <>{plate.slice(0, i)}<mark>{plate.slice(i, i + q.length)}</mark>{plate.slice(i + q.length)}</>; };
+
 function Home({ go, toast, home, subs, ago, nick, openNick }) {
   const [val, setVal] = useState('');
   const [busy, setBusy] = useState(false);
   const file = useRef(null);
-  const submit = e => { e.preventDefault(); const p = norm(val); if (!OKP.test(p)) return toast(T.bad); go(p); };
+  const [sug, setSug] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(0);
+  useEffect(() => {
+    if (!val) { setSug([]); return; }
+    let dead = false;
+    const t = setTimeout(async () => { const { ok, d } = await api('/api/search?q=' + val).catch(() => ({})); if (!dead && ok) { setSug(d.plates); setHi(0); } }, 150);
+    return () => { dead = true; clearTimeout(t); };
+  }, [val]);
+  const exact = sug.some(p => p.plate === val);
+  const items = [...sug.map(p => ({ ...p, kind: 'have' })), ...(!exact && OKP.test(val) ? [{ plate: val, kind: 'new' }] : [])];
+  const pick = p => { setOpen(false); go(p); };
+  const onKey = e => {
+    if (!open || !items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => (h + 1) % items.length); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => (h - 1 + items.length) % items.length); }
+    else if (e.key === 'Escape') setOpen(false);
+  };
+  const submit = e => {
+    e.preventDefault();
+    if (open && items[hi] && (items[hi].kind === 'have' || items.length)) return pick(items[hi].plate);
+    const p = norm(val); if (!OKP.test(p)) return toast(T.bad); go(p);
+  };
 
   const shot = async e => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -197,7 +221,16 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
       <button className="nickb" onClick={openNick}>👤 {nick || T.anon} <span>✎ {nick ? T.nickTitle : T.nickSet}</span></button>
       <form className="find" onSubmit={submit} autoComplete="off">
         <label className="plate"><b>Plate<br />#</b>
-          <input value={val} onChange={e => setVal(norm(e.target.value))} inputMode="text" autoCapitalize="characters" spellCheck="false" maxLength={10} placeholder="A12345" aria-label={T.hint} /></label>
+          <input value={val} onChange={e => { setVal(norm(e.target.value)); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onKeyDown={onKey}
+            inputMode="text" autoCapitalize="characters" spellCheck="false" maxLength={10} placeholder="A12345" aria-label={T.hint} role="combobox" aria-expanded={open && items.length > 0} aria-autocomplete="list" /></label>
+        {open && val && <div className="ac" role="listbox">
+          {items.map((p, i) => <button type="button" key={p.kind + p.plate} role="option" aria-selected={i === hi} className={'acrow' + (i === hi ? ' hi' : '') + (p.kind === 'new' ? ' new' : '')}
+              onMouseDown={e => e.preventDefault()} onClick={() => pick(p.plate)} onMouseEnter={() => setHi(i)}>
+            <span className="chip">{p.kind === 'have' ? hl(p.plate, val) : p.plate}</span>
+            {p.kind === 'have' ? <><span className="n">{T.msgs(p.n)}</span><span className="ago">{ago(p.t)}</span></> : <span className="n">{T.newChat('')}<b>→</b></span>}
+          </button>)}
+          {!items.length && <p className="acnone">{T.noMatch}</p>}
+        </div>}
         <button type="button" className="ib" onClick={() => file.current.click()} disabled={busy} aria-label="Photo">{Ico.cam}</button>
         <button className="ib go" aria-label="Open">{Ico.go}</button>
       </form>

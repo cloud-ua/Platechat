@@ -115,3 +115,14 @@ footer{background:var(--panel);border-top:1px solid var(--line);padding-top:10px
 .pmsg .msg{max-width:100%}
 .pmsg .msg.emo img{width:80px;height:80px}
 .meta .who{color:var(--red);font-weight:600;padding:0}
+form.find{position:relative}
+.ac{position:absolute;left:0;right:0;top:calc(100% + 6px);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,.35);z-index:15;overflow:hidden;max-height:min(60vh,420px);overflow-y:auto}
+.acrow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 12px;text-align:left}
+.acrow:last-child{border-bottom:0}
+.acrow.hi{background:var(--bg)}
+.acrow .n{color:var(--mute);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acrow .ago{color:var(--mute);font-size:13px;white-space:nowrap}
+.acrow.new .n{color:var(--red);font-weight:600}
+.acrow.new b{margin-left:6px}
+.acnone{margin:0;padding:12px 14px;color:var(--mute);font-size:14px}
+.acrow mark{background:#ffd84d;color:#111;border-radius:3px;padding:0 1px}

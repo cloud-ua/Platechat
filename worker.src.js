@@ -172,6 +172,14 @@ async function setNick(req, env) {
   return json({ nick: n || null, uid: n ? pub : null, next_change: now + DAY, now });
 }
 
+async function search(env, url) {
+  const q = norm(url.searchParams.get("q")).slice(0, 10);
+  if (!q) return json({ q, plates: [] });
+  const { results } = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t FROM messages WHERE hidden=0 AND plate LIKE ? GROUP BY plate ORDER BY (plate = ?) DESC, (plate LIKE ?) DESC, t DESC LIMIT 8")
+    .bind("%" + q + "%", q, q + "%").all();
+  return json({ q, plates: results, now: Date.now() });
+}
+
 async function user(env, url) {
   const id = String(url.searchParams.get("id") || "").toLowerCase().replace(/[^a-f0-9]/g, "");
   const u = id && await env.DB.prepare("SELECT nick, device, pub FROM nicks WHERE pub = ? AND nick IS NOT NULL").bind(id).first();
@@ -272,6 +280,7 @@ export default {
       if (p === "/api/post" && req.method === "POST") return post(req, env, ctx);
       if (p === "/api/me" && req.method === "GET") return me(env, url);
       if (p === "/api/user" && req.method === "GET") return user(env, url);
+      if (p === "/api/search" && req.method === "GET") return search(env, url);
       if (p === "/api/nick" && req.method === "POST") return setNick(req, env);
       if (p === "/api/push" && req.method === "POST") return pushSub(req, env);
       if (p === "/api/vapid") return json({ key: VAPID_PUBLIC });
