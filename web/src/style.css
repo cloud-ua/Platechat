@@ -15,7 +15,11 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 header{background:#16181b;color:#eef0f2;padding-top:calc(env(safe-area-inset-top,0px) + 10px);padding-bottom:14px;border-bottom:3px dashed #3a3f46;flex:none}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:36px}
 .brand{font:700 22px/1 "Barlow Condensed",sans-serif;display:flex;gap:8px;align-items:center;border:0;background:none;color:#eef0f2;padding:0}
-.brand i{width:10px;height:10px;border-radius:50%;background:var(--red);box-shadow:0 0 12px var(--red)}
+.tl{display:inline-flex;gap:4px;padding:4px 6px;background:#0b0c0e;border:1px solid #33373d;border-radius:999px}
+.tl i{width:9px;height:9px;border-radius:50%}
+.tl .g{background:#22c55e;box-shadow:0 0 8px #22c55e}
+.tl .y{background:#facc15;box-shadow:0 0 8px #facc15}
+.tl .r{background:#ef4444;box-shadow:0 0 8px #ef4444}
 .back{border:0;background:none;color:#eef0f2;display:flex;align-items:center;gap:4px;padding:6px 0;font-size:16px}
 .back svg{width:22px;height:22px}
 .fol{border:1px solid #4a5058;background:none;color:#eef0f2;border-radius:999px;padding:6px 14px;font-size:15px;font-weight:600;white-space:nowrap}

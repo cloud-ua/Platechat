@@ -262,7 +262,7 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
 
   return <>
     <header className="gut"><div className="in">
-      <div className="bar"><span className="brand"><i />Traffic.Chat</span><Install toast={toast} /></div>
+      <div className="bar"><span className="brand"><span className="tl" aria-hidden="true"><i className="g" /><i className="y" /><i className="r" /></span>Traffic.Chat</span><Install toast={toast} /></div>
       <p className="lead">{T.lead}</p>
       <button className="nickb" onClick={openNick}>👤 {nick || T.anon} <span>✎ {nick ? T.nickTitle : T.nickSet}</span></button>
       <form className="find" onSubmit={submit} autoComplete="off">
