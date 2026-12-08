@@ -140,3 +140,15 @@ form.find{position:relative}
 .swatches{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 14px}
 .swatches button{width:30px;height:30px;border-radius:50%;border:2px solid var(--line);padding:0}
 .swatches button.on{outline:3px solid var(--red);outline-offset:2px}
+.ibanner{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);z-index:18;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 12px;align-items:center;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:14px;box-shadow:0 12px 40px rgba(0,0,0,.45);max-width:520px;margin:0 auto;animation:up .35s ease-out}
+.ibanner img{border-radius:12px}
+.ibanner .it{display:flex;flex-direction:column;gap:2px}
+.ibanner .it b{font-size:16px}
+.ibanner .it span{font-size:13px;color:var(--mute);line-height:1.35}
+.ibanner .ib2{grid-column:1/-1;display:flex;gap:8px}
+.ibanner .ok{flex:1;border:0;border-radius:12px;background:var(--red);color:#fff;font-weight:600;padding:11px;font-size:16px}
+.ibanner .later{border:0;border-radius:12px;background:var(--bg);color:var(--ink);padding:11px 16px;font-size:15px}
+@keyframes up{from{transform:translateY(30px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.ibanner{animation:none}}
+.hintf.warn{color:#ffcf6b}
+.hlink{border:0;background:none;padding:0;color:inherit;text-decoration:underline;font:inherit;cursor:pointer}

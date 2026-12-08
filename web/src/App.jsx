@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MAKES, OTHER, COLORS, YEARS } from './cars.js';
-import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, enablePush, carText, colorOf, isIOS, isSafari, standalone, onInstallChange, promptInstall } from './lib.js';
+import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, enablePush, pushState, testPush, carText, colorOf, isIOS, isSafari, standalone, onInstallChange, promptInstall } from './lib.js';
 
 const fromUid = () => { const m = location.pathname.match(/^\/u\/([a-f0-9]{6,16})$/); return m ? m[1] : null; };
 const fromPath = () => { const p = norm(decodeURIComponent(location.pathname.slice(1))); return OKP.test(p) ? p : null; };
@@ -71,7 +71,7 @@ export default function App() {
   }, [loadHome]);
   useEffect(() => { if (!plate && !uid) loadHome(); }, [plate, uid, loadHome]);
   useEffect(() => { try { (window.dataLayer = window.dataLayer || []).push({ event: 'page_view', page_path: location.pathname, page_location: location.href, page_title: document.title }); } catch (e) {} }, [plate, uid]);
-  useEffect(() => { if (Object.keys(subsRef.current).length) enablePush(false); }, []);
+  useEffect(() => { enablePush(false); }, []);
 
   const ago = t => T.ago(Math.max(0, Math.round((Date.now() + skew.current - t) / 1000)));
 
@@ -81,6 +81,7 @@ export default function App() {
       ? <Chat key={plate} plate={plate} go={go} goUser={goUser} toast={toast} subs={subs} saveSubs={saveSubs} {...nickProps} />
       : <Home go={go} toast={toast} home={home} subs={subs} ago={ago} {...nickProps} />}
     {nickOpen && <NickSheet me={me} setMe={setMe} close={() => setNickOpen(false)} toast={toast} goUser={id => { setNickOpen(false); goUser(id); }} />}
+    <InstallBanner toast={toast} />
     <div className="toasts">{toasts.map(t =>
       <button key={t.id} className={'toast' + (t.alert ? ' alert' : '')} onClick={() => t.plate && go(t.plate)}>{t.text}</button>)}</div>
   </>;
@@ -185,6 +186,35 @@ function NickSheet({ me, setMe, close, toast, goUser }) {
   </div>;
 }
 
+
+function PushHint({ subbed, toast }) {
+  const [, re] = useState(0);
+  const [busy, setBusy] = useState(false);
+  if (!subbed) return <span className="hintf">🔔 {T.subHint}</span>;
+  const st = pushState();
+  const test = async () => {
+    setBusy(true); const r = await testPush(); setBusy(false); re(x => x + 1);
+    toast(r === 'sent' ? T.pushSent : r === 'ios_install' ? T.hintIOS : r === 'denied' ? T.hintDenied : T.pushFail, { ms: 7000 });
+  };
+  if (st === 'ios_install') return <span className="hintf warn">⚠️ {T.hintIOS}</span>;
+  if (st === 'unsupported') return <span className="hintf warn">⚠️ {T.hintNoPush}</span>;
+  if (st === 'denied') return <span className="hintf warn">⚠️ {T.hintDenied}</span>;
+  if (st === 'default') return <span className="hintf warn">🔔 <button className="hlink" onClick={test} disabled={busy}>{T.hintAsk}</button></span>;
+  return <span className="hintf on">🔔 {T.subHintOn} · <button className="hlink" onClick={test} disabled={busy}>{T.pushTest}</button></span>;
+}
+
+function InstallSheet({ close }) {
+  const steps = isIOS ? (isSafari ? T.iosSteps : null) : T.otherSteps;
+  return <div className="sheet" onClick={close}>
+    <div className="card" onClick={e => e.stopPropagation()}>
+      <img src="/icon-192.png" alt="" width="64" height="64" />
+      <h2>{T.installTitle}</h2>
+      {steps ? <ol>{steps.map((x, i) => <li key={i}>{x}</li>)}</ol> : <p>{T.iosNotSafari}</p>}
+      <button className="ok" onClick={close}>{T.close}</button>
+    </div>
+  </div>;
+}
+
 function Install({ compact, toast }) {
   const [, re] = useState(0);
   const [open, setOpen] = useState(false);
@@ -194,17 +224,35 @@ function Install({ compact, toast }) {
     if (await promptInstall()) return toast(T.installed);
     setOpen(true);
   };
-  const steps = isIOS ? (isSafari ? T.iosSteps : null) : T.otherSteps;
   return <>
     <button className={'inst' + (compact ? ' sm' : '')} onClick={click} aria-label={T.install}>{Ico.dl}{!compact && <span>{T.install}</span>}</button>
-    {open && <div className="sheet" onClick={() => setOpen(false)}>
-      <div className="card" onClick={e => e.stopPropagation()}>
-        <img src="/icon-192.png" alt="" width="64" height="64" />
-        <h2>{T.installTitle}</h2>
-        {steps ? <ol>{steps.map((x, i) => <li key={i}>{x}</li>)}</ol> : <p>{T.iosNotSafari}</p>}
-        <button className="ok" onClick={() => setOpen(false)}>{T.close}</button>
-      </div>
+    {open && <InstallSheet close={() => setOpen(false)} />}
+  </>;
+}
+
+// Shown once on entry (after a short delay) until the person installs or taps "Not now" (then hidden for 3 days).
+function InstallBanner({ toast }) {
+  const [show, setShow] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  useEffect(() => {
+    if (standalone) return;
+    const until = ls.get('pc_inst_hide', 0);
+    if (until > Date.now()) return;
+    const t = setTimeout(() => setShow(true), 1500);
+    return () => clearTimeout(t);
+  }, []);
+  const later = () => { setShow(false); ls.set('pc_inst_hide', Date.now() + 3 * 86400000); };
+  const install = async () => {
+    if (await promptInstall()) { setShow(false); return toast(T.installed); }
+    setShow(false); setSheet(true);
+  };
+  return <>
+    {show && <div className="ibanner" role="dialog" aria-label={T.installTitle}>
+      <img src="/icon-192.png" alt="" width="48" height="48" />
+      <div className="it"><b>{T.installTitle}</b><span>{T.installPitch}</span></div>
+      <div className="ib2"><button className="ok" onClick={install}>{T.install}</button><button className="later" onClick={later}>{T.later}</button></div>
     </div>}
+    {sheet && <InstallSheet close={() => setSheet(false)} />}
   </>;
 }
 
@@ -389,7 +437,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
         <span className="acts"><Install compact toast={toast} />
         <button className={'fol' + (subbed ? ' on' : '')} onClick={toggleSub}>{subbed ? T.subbed + ' ✓' : T.sub}</button></span>
       </div>
-      <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}<span className={'hintf' + (subbed ? ' on' : '')}>{subbed ? '🔔 ' + T.subHintOn : '🔔 ' + T.subHint}</span></p>
+      <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}<PushHint subbed={subbed} toast={toast} /></p>
       <div className="plate"><b>Plate<br />#</b><span>{plate}</span></div>
       {car !== undefined && <button className="carl" onClick={() => setCarOpen(true)}>{car ? <><CarDot car={car} />{carText(car)} <em>✎</em></> : <>🚗 {T.carAdd} <em>+</em></>}</button>}
     </div></header>

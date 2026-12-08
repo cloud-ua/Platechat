@@ -122,18 +122,36 @@ async function encryptPush(sub, payload) {
 
 const EMO_CHAR = { "1f621": "😡", "1f92c": "🤬", "1f644": "🙄", "1f44e": "👎", "1f60a": "😊", "1f970": "🥰", "1f44d": "👍", "1f44f": "👏", "2764_fe0f": "❤️", "1f602": "😂", "1f622": "😢", "1f631": "😱", "1f64f": "🙏", "1f91d": "🤝", "1f60e": "😎", "1f525": "🔥", "1f697": "🚗", "1f6a8": "🚨" };
 
+async function sendPush(env, p, payload) {
+  let status = 0, err = null;
+  try {
+    const res = await fetch(p.endpoint, { method: "POST", headers: { "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "86400", Urgency: "high", Authorization: await vapidAuth(env, p.endpoint) }, body: await encryptPush(p, payload) });
+    status = res.status;
+    if (status >= 300) err = (await res.text()).slice(0, 300);
+  } catch (e) { err = String(e && e.message || e).slice(0, 300); }
+  if (status === 404 || status === 410) await env.DB.prepare("DELETE FROM push_subs WHERE device = ?").bind(p.device).run();
+  else await env.DB.prepare("UPDATE push_subs SET last_status = ?, last_at = ?, last_err = ? WHERE device = ?").bind(status, Date.now(), err, p.device).run();
+  return { status, err };
+}
+
 async function notify(env, plate, fromDevice, m) {
   if (!env.VAPID_JWK) return;
   const { results } = await env.DB.prepare("SELECT p.* FROM subs s JOIN push_subs p ON p.device = s.device WHERE s.plate = ? AND s.device != ? LIMIT 500").bind(plate, fromDevice).all();
-  await Promise.all(results.map(async (p) => {
+  await Promise.all(results.map((p) => {
     const ru = (p.lang || "").startsWith("ru");
     const body = m.kind === "audio" ? (ru ? "🎤 Голосовое сообщение" : "🎤 Voice message") : m.kind === "emoji" ? (EMO_CHAR[m.text] || "🙂") : m.text;
     const payload = JSON.stringify({ title: (ru ? "Новое сообщение · " : "New message · ") + plate, body: m.nick ? m.nick + ": " + body : body, plate, url: "/" + plate, id: m.id });
-    try {
-      const res = await fetch(p.endpoint, { method: "POST", headers: { "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: "86400", Urgency: "high", Authorization: await vapidAuth(env, p.endpoint) }, body: await encryptPush(p, payload) });
-      if (res.status === 404 || res.status === 410) await env.DB.prepare("DELETE FROM push_subs WHERE device = ?").bind(p.device).run();
-    } catch (e) {}
+    return sendPush(env, p, payload);
   }));
+}
+
+async function pushTest(req, env) {
+  const { device } = await req.json().catch(() => ({}));
+  const p = device && await env.DB.prepare("SELECT * FROM push_subs WHERE device = ?").bind(String(device).slice(0, 64)).first();
+  if (!p) return json({ error: "no_subscription" }, 404);
+  const ru = (p.lang || "").startsWith("ru");
+  const r = await sendPush(env, p, JSON.stringify({ title: "Traffic.Chat", body: ru ? "Тестовое уведомление: всё работает ✅" : "Test notification: it works ✅", plate: "", url: "/" }));
+  return json(r, r.status >= 200 && r.status < 300 ? 200 : 502);
 }
 
 async function pushSub(req, env) {
@@ -292,7 +310,7 @@ self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{if(e.request.mode==='navigate'){e.respondWith(fetch(e.request).catch(()=>new Response('<h1 style="font-family:sans-serif">Нет сети / Offline</h1>',{headers:{'content-type':'text/html; charset=utf-8'}})))}});
 self.addEventListener('push',e=>{let d={};try{d=e.data.json()}catch(x){}
  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{
-  if(cs.some(c=>c.visibilityState==='visible'&&new URL(c.url).pathname==='/'+d.plate))return;
+  if(d.plate&&cs.some(c=>c.visibilityState==='visible'&&new URL(c.url).pathname==='/'+d.plate))return;
   return self.registration.showNotification(d.title||'Traffic.Chat',{body:d.body||'',tag:'dc-'+d.plate,renotify:true,icon:'/icon-192.png',badge:'/icon-192.png',data:{url:d.url||'/'}});}));});
 self.addEventListener('notificationclick',e=>{e.notification.close();const u=(e.notification.data&&e.notification.data.url)||'/';
  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{for(const c of cs){if('focus' in c){c.navigate(u);return c.focus();}}return self.clients.openWindow(u);}));});`;
@@ -316,6 +334,7 @@ export default {
       if (p === "/api/car" && req.method === "POST") return setCar(req, env);
       if (p === "/api/nick" && req.method === "POST") return setNick(req, env);
       if (p === "/api/push" && req.method === "POST") return pushSub(req, env);
+      if (p === "/api/push-test" && req.method === "POST") return pushTest(req, env);
       if (p === "/api/vapid") return json({ key: VAPID_PUBLIC });
       if (p === "/api/sub" && req.method === "POST") return sub(req, env);
       if (p === "/api/report" && req.method === "POST") return report(req, env);

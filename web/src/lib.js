@@ -9,7 +9,7 @@ export const T = ru ? {
   ago: s => s < 10 ? 'только что' : s < 60 ? s + ' сек назад' : s < 3600 ? Math.floor(s / 60) + ' мин назад' : s < 86400 ? Math.floor(s / 3600) + ' ч назад' : Math.floor(s / 86400) + ' дн назад',
   msgs: n => n + ' ' + plural(n, 'сообщение', 'сообщения', 'сообщений'),
   followers: n => n + ' ' + plural(n, 'подписчик', 'подписчика', 'подписчиков'),
-  sub: 'Следить', subbed: 'Вы следите', subHint: 'Нажмите «Следить», чтобы получать уведомления', subHintOn: 'Уведомления включены', back: 'Назад', writeTo: 'Вы пишете машине', chatOf: 'Чат машины',
+  sub: 'Следить', subbed: 'Вы следите', subHint: 'Нажмите «Следить», чтобы получать уведомления', subHintOn: 'Уведомления включены', pushTest: 'Проверить', pushSent: 'Тестовое уведомление отправлено. Если оно не пришло, проверьте, разрешены ли уведомления для браузера в настройках телефона.', pushFail: 'Не удалось отправить уведомление', hintIOS: 'На iPhone уведомления приходят только в установленном приложении — нажмите «Установить»', hintDenied: 'Уведомления запрещены в настройках браузера', hintNoPush: 'Этот браузер не поддерживает уведомления', hintAsk: 'Разрешите уведомления', back: 'Назад', writeTo: 'Вы пишете машине', chatOf: 'Чат машины',
   ph: 'Написать машине…', anon: 'Аноним', you: 'Вы', report: 'Пожаловаться', sure: 'Точно?', reported: 'Жалоба отправлена', del: 'Удалить',
   older: 'Показать ранние', bad: 'Номер: буквы и цифры, например A12345', slow: 'Слишком часто, подождите пару секунд', long: 'Не больше 160 символов',
   err: 'Не получилось, попробуйте ещё раз', recog: 'Распознаю номер…', recogOk: 'Номер определён, проверьте его', recogNo: 'Номер не виден, введите вручную',
@@ -21,7 +21,7 @@ export const T = ru ? {
   newChat: p => 'Открыть новый чат ' + p, noMatch: 'Такого номера ещё нет — начните чат первым',
   profMsgs: (n, p) => n + ' ' + plural(n, 'сообщение', 'сообщения', 'сообщений') + ' · ' + p + ' ' + plural(p, 'номер', 'номера', 'номеров'), profNone: 'Профиль не найден', myMsgs: 'Мои сообщения', profNote: 'Здесь видны все сообщения под этим ником. Анонимные сообщения ни с кем не связаны.',
   nickWait: t => 'Сменить ник можно ' + t, nickNow: 'Сменить ник можно раз в сутки.',
-  install: 'Установить', installTitle: 'Установить Traffic.Chat', installed: 'Приложение установлено', close: 'Понятно',
+  install: 'Установить', later: 'Не сейчас', installPitch: 'Иконка на экране телефона и уведомления о сообщениях по вашим номерам.', installTitle: 'Установить Traffic.Chat', installed: 'Приложение установлено', close: 'Понятно',
   iosSteps: ['Нажмите кнопку «Поделиться» внизу Safari (квадрат со стрелкой вверх).', 'Пролистайте и выберите «На экран Домой».', 'Нажмите «Добавить». Иконка Traffic.Chat появится на экране телефона.'],
   iosNotSafari: 'Откройте traffic.chat в Safari: на iPhone установить приложение можно только из Safari.',
   otherSteps: ['Откройте меню браузера (⋮ или ⋯).', 'Выберите «Установить приложение» или «Добавить на главный экран».', 'Подтвердите. Иконка Traffic.Chat появится рядом с другими приложениями.'],
@@ -33,7 +33,7 @@ export const T = ru ? {
   ago: s => s < 10 ? 'just now' : s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : s < 86400 ? Math.floor(s / 3600) + 'h ago' : Math.floor(s / 86400) + 'd ago',
   msgs: n => n + ' message' + (n == 1 ? '' : 's'),
   followers: n => n + ' follower' + (n == 1 ? '' : 's'),
-  sub: 'Follow', subbed: 'Followed', subHint: 'Follow to get notifications', subHintOn: 'Notifications on', back: 'Back', writeTo: 'You are writing to', chatOf: 'Chat of car',
+  sub: 'Follow', subbed: 'Followed', subHint: 'Follow to get notifications', subHintOn: 'Notifications on', pushTest: 'Test', pushSent: 'Test notification sent. If it did not arrive, check that notifications are allowed for your browser in phone settings.', pushFail: 'Could not send the notification', hintIOS: 'On iPhone, notifications only work in the installed app — tap Install', hintDenied: 'Notifications are blocked in browser settings', hintNoPush: 'This browser does not support notifications', hintAsk: 'Allow notifications', back: 'Back', writeTo: 'You are writing to', chatOf: 'Chat of car',
   ph: 'Write to this car…', anon: 'Anonymous', you: 'You', report: 'Report', sure: 'Sure?', reported: 'Reported', del: 'Delete',
   older: 'Show earlier', bad: 'Plate: letters and digits, e.g. A12345', slow: 'Too fast, wait a moment', long: '160 characters max',
   err: 'Something went wrong, try again', recog: 'Reading the plate…', recogOk: 'Plate found, check it', recogNo: 'No plate visible, type it in',
@@ -45,7 +45,7 @@ export const T = ru ? {
   newChat: p => 'Start a new chat ' + p, noMatch: 'No chats yet for this plate — start the first one',
   profMsgs: (n, p) => n + ' message' + (n == 1 ? '' : 's') + ' · ' + p + ' plate' + (p == 1 ? '' : 's'), profNone: 'Profile not found', myMsgs: 'My messages', profNote: 'All messages posted under this nickname. Anonymous messages are never linked to anyone.',
   nickWait: t => 'You can change it again ' + t, nickNow: 'You can change it once a day.',
-  install: 'Install', installTitle: 'Install Traffic.Chat', installed: 'App installed', close: 'Got it',
+  install: 'Install', later: 'Not now', installPitch: 'An icon on your home screen and notifications for the plates you follow.', installTitle: 'Install Traffic.Chat', installed: 'App installed', close: 'Got it',
   iosSteps: ['Tap the Share button at the bottom of Safari (square with an up arrow).', 'Scroll and choose “Add to Home Screen”.', 'Tap “Add”. The Traffic.Chat icon appears on your home screen.'],
   iosNotSafari: 'Open traffic.chat in Safari: on iPhone, apps can only be installed from Safari.',
   otherSteps: ['Open the browser menu (⋮ or ⋯).', 'Choose “Install app” or “Add to Home screen”.', 'Confirm. The Traffic.Chat icon appears with your other apps.'],
@@ -141,3 +141,15 @@ export const carText = car => {
   const c = colorOf(car.color);
   return [[car.make, car.model].filter(Boolean).join(' '), car.year, c ? c[ru ? 2 : 3] : null].filter(Boolean).join(' · ');
 };
+
+export function pushState() {
+  if (isIOS && !standalone) return 'ios_install';
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return 'unsupported';
+  return Notification.permission; // 'granted' | 'denied' | 'default'
+}
+export async function testPush() {
+  const r = await enablePush(true);
+  if (r !== 'ok') return r;
+  const res = await fetch('/api/push-test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device }) }).catch(() => null);
+  return res && res.ok ? 'sent' : 'failed';
+}
