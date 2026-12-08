@@ -5,5 +5,5 @@ CREATE INDEX IF NOT EXISTS idx_recent ON messages(created_at);
 CREATE TABLE IF NOT EXISTS reports (msg_id INTEGER NOT NULL, device TEXT NOT NULL, PRIMARY KEY(msg_id, device));
 CREATE TABLE IF NOT EXISTS subs (plate TEXT NOT NULL, device TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(plate, device));
 CREATE TABLE IF NOT EXISTS push_subs (device TEXT PRIMARY KEY, endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, lang TEXT, created_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS nicks (device TEXT PRIMARY KEY, nick TEXT, changed_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS nicks (device TEXT PRIMARY KEY, nick TEXT, nick_key TEXT, changed_at INTEGER NOT NULL, pub TEXT);
 CREATE TABLE IF NOT EXISTS cars (plate TEXT PRIMARY KEY, make TEXT, model TEXT, year INTEGER, color TEXT, device TEXT, updated_at INTEGER NOT NULL);

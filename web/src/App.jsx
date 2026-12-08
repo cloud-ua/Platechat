@@ -168,7 +168,7 @@ function NickSheet({ me, setMe, close, toast, goUser }) {
     const { ok, status, d } = await postJson('/api/nick', { device, nick: n }).catch(() => ({}));
     setBusy(false);
     if (status === 429) { setMe(m => ({ ...m, next: d.next_change - d.now + Date.now() })); return toast(T.nickWait(new Date(d.next_change - d.now + Date.now()).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))); }
-    if (!ok) return toast(d?.error === 'bad_nick' ? T.nickBad : T.err);
+    if (!ok) return toast(d?.error === 'bad_nick' ? T.nickBad : d?.error === 'nick_taken' ? T.nickTaken : T.err);
     setMe({ nick: d.nick, uid: d.uid, next: d.next_change - d.now + Date.now() }); ls.set('pc_nick', d.nick); toast(T.nickSaved); close();
   };
   return <div className="sheet" onClick={close}>

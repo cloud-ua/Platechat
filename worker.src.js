@@ -164,12 +164,17 @@ async function setNick(req, env) {
   const n = cleanNick(nick);
   if (n && ([...n].length < 2 || [...n].length > 24)) return json({ error: "bad_nick" }, 400);
   if (/^(anonymous|аноним|admin|админ|moderator|модератор)$/i.test(n)) return json({ error: "bad_nick" }, 400);
+  const key = n ? n.toLowerCase() : null;
   const now = Date.now();
   const r = await env.DB.prepare("SELECT nick, changed_at, pub FROM nicks WHERE device = ?").bind(d).first();
+  if (key && (!r || (r.nick || "").toLowerCase() !== key)) {
+    const taken = await env.DB.prepare("SELECT 1 FROM nicks WHERE nick_key = ? AND device != ? LIMIT 1").bind(key, d).first();
+    if (taken) return json({ error: "nick_taken" }, 409);
+  }
   if (r && (r.nick || null) === (n || null)) return json({ nick: r.nick, uid: r.nick ? r.pub : null, next_change: r.changed_at + DAY, now });
   if (r && now - r.changed_at < DAY) return json({ error: "too_soon", next_change: r.changed_at + DAY, now }, 429);
   const pub = (r && r.pub) || [...crypto.getRandomValues(new Uint8Array(5))].map((x) => x.toString(16).padStart(2, "0")).join("");
-  await env.DB.prepare("INSERT INTO nicks (device, nick, changed_at, pub) VALUES (?,?,?,?) ON CONFLICT(device) DO UPDATE SET nick = excluded.nick, changed_at = excluded.changed_at, pub = COALESCE(nicks.pub, excluded.pub)").bind(d, n || null, now, pub).run();
+  await env.DB.prepare("INSERT INTO nicks (device, nick, nick_key, changed_at, pub) VALUES (?,?,?,?,?) ON CONFLICT(device) DO UPDATE SET nick = excluded.nick, nick_key = excluded.nick_key, changed_at = excluded.changed_at, pub = COALESCE(nicks.pub, excluded.pub)").bind(d, n || null, key, now, pub).run();
   return json({ nick: n || null, uid: n ? pub : null, next_change: now + DAY, now });
 }
 
