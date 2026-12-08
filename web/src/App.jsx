@@ -81,7 +81,6 @@ export default function App() {
       ? <Chat key={plate} plate={plate} go={go} goUser={goUser} toast={toast} subs={subs} saveSubs={saveSubs} {...nickProps} />
       : <Home go={go} toast={toast} home={home} subs={subs} ago={ago} {...nickProps} />}
     {nickOpen && <NickSheet me={me} setMe={setMe} close={() => setNickOpen(false)} toast={toast} goUser={id => { setNickOpen(false); goUser(id); }} />}
-    <InstallBanner toast={toast} />
     <div className="toasts">{toasts.map(t =>
       <button key={t.id} className={'toast' + (t.alert ? ' alert' : '')} onClick={() => t.plate && go(t.plate)}>{t.text}</button>)}</div>
   </>;
