@@ -37,11 +37,11 @@ async function feed(env, url) {
 }
 
 async function recent(env, url) {
-  const { results } = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t, MAX(id) last FROM messages WHERE hidden=0 GROUP BY plate ORDER BY t DESC LIMIT 40").all();
+  const { results } = await env.DB.prepare("SELECT plate, SUM(msg) n, MAX(t) t, MAX(id) last FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) GROUP BY plate ORDER BY t DESC LIMIT 40").all();
   const fol = String(url.searchParams.get("follow") || "").split(",").map(norm).filter((p) => RE_PLATE.test(p)).slice(0, 30);
   let followed = [];
   if (fol.length) {
-    const r = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t, MAX(id) last FROM messages WHERE hidden=0 AND plate IN (" + fol.map(() => "?").join(",") + ") GROUP BY plate").bind(...fol).all();
+    const r = await env.DB.prepare("SELECT plate, SUM(msg) n, MAX(t) t, MAX(id) last FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) WHERE plate IN (" + fol.map(() => "?").join(",") + ") GROUP BY plate").bind(...fol).all();
     followed = r.results;
   }
   return json({ plates: await attachCars(env, results), followed: await attachCars(env, followed), now: Date.now() });
@@ -246,7 +246,7 @@ async function setCar(req, env) {
 async function search(env, url) {
   const q = norm(url.searchParams.get("q")).slice(0, 10);
   if (!q) return json({ q, plates: [] });
-  const { results } = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t FROM messages WHERE hidden=0 AND plate LIKE ? GROUP BY plate ORDER BY (plate = ?) DESC, (plate LIKE ?) DESC, t DESC LIMIT 8")
+  const { results } = await env.DB.prepare("SELECT plate, SUM(msg) n, MAX(t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) WHERE plate LIKE ? GROUP BY plate ORDER BY (plate = ?) DESC, (plate LIKE ?) DESC, t DESC LIMIT 8")
     .bind("%" + q + "%", q, q + "%").all();
   return json({ q, plates: await attachCars(env, results), now: Date.now() });
 }
@@ -384,7 +384,7 @@ async function mcpCall(req, env, ctx, name, a) {
   if (name === "search_plates") {
     const q = norm(a.query).slice(0, 10);
     if (!q) return { plates: [] };
-    const { results } = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t FROM messages WHERE hidden=0 AND plate LIKE ? GROUP BY plate ORDER BY (plate = ?) DESC, (plate LIKE ?) DESC, t DESC LIMIT 10").bind("%" + q + "%", q, q + "%").all();
+    const { results } = await env.DB.prepare("SELECT plate, SUM(msg) n, MAX(t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) WHERE plate LIKE ? GROUP BY plate ORDER BY (plate = ?) DESC, (plate LIKE ?) DESC, t DESC LIMIT 10").bind("%" + q + "%", q, q + "%").all();
     return { plates: (await attachCars(env, results)).map((p) => ({ plate: p.plate, messages: p.n, last_message_at: new Date(p.t).toISOString(), car: p.car, url: SITE + "/" + p.plate })) };
   }
   if (name === "get_messages") {
@@ -395,7 +395,7 @@ async function mcpCall(req, env, ctx, name, a) {
     return d;
   }
   if (name === "recent_activity") {
-    const { results } = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t FROM messages WHERE hidden=0 GROUP BY plate ORDER BY t DESC LIMIT 20").all();
+    const { results } = await env.DB.prepare("SELECT plate, SUM(msg) n, MAX(t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) GROUP BY plate ORDER BY t DESC LIMIT 20").all();
     return { plates: (await attachCars(env, results)).map((p) => ({ plate: p.plate, messages: p.n, last_message_at: new Date(p.t).toISOString(), car: p.car, url: SITE + "/" + p.plate })) };
   }
   if (name === "get_car") {
