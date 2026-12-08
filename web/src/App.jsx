@@ -138,7 +138,7 @@ function CarSheet({ plate, car, setCar, close, toast }) {
       <h2>{T.carTitle} · {plate}</h2>
       <p className="hint">{T.carNote}</p>
       <label>{T.make}<select value={make} onChange={e => { setMake(e.target.value); setModel(''); }}>
-        <option value="">{T.none_}</option>{Object.keys(MAKES).map(m => <option key={m}>{m}</option>)}<option value={OTHER}>{T.other}</option></select></label>
+        <option value="">{T.none_}</option>{Object.keys(MAKES).sort((a, b) => a.localeCompare(b)).map(m => <option key={m}>{m}</option>)}<option value={OTHER}>{T.other}</option></select></label>
       <label>{T.model}<select value={model} onChange={e => setModel(e.target.value)} disabled={!make}>
         <option value="">{T.none_}</option>{models.map(m => <option key={m} value={m}>{m === OTHER ? T.other : m}</option>)}</select></label>
       <div className="two">
