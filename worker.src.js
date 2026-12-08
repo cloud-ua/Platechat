@@ -30,7 +30,7 @@ async function feed(env, url) {
   const { results } = await q.all();
   const list = results.map(row);
   if (!after) list.reverse();
-  const f = await env.DB.prepare("SELECT COUNT(*) n FROM subs WHERE plate=?").bind(plate).first();
+  const f = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM subs WHERE plate=?) + (SELECT COUNT(*) FROM agent_subs WHERE plate=?) AS n").bind(plate, plate).first();
   const c = await env.DB.prepare("SELECT * FROM cars WHERE plate=?").bind(plate).first();
   const vs = await votesFor(env, [plate]);
   return json({ plate, messages: list, followers: f ? f.n : 0, car: carOf(c), votes: vs[plate] || { up: 0, down: 0 } });
@@ -136,6 +136,7 @@ async function sendPush(env, p, payload) {
 }
 
 async function notify(env, plate, fromDevice, m) {
+  await notifyAgents(env, plate, m).catch(() => {});
   if (!env.VAPID_JWK) return;
   const { results } = await env.DB.prepare("SELECT p.* FROM subs s JOIN push_subs p ON p.device = s.device WHERE s.plate = ? AND s.device != ? LIMIT 500").bind(plate, fromDevice).all();
   await Promise.all(results.map((p) => {
@@ -266,7 +267,7 @@ async function sub(req, env) {
   if (!RE_PLATE.test(plate) || !device) return json({ error: "bad" }, 400);
   if (on) await env.DB.prepare("INSERT OR IGNORE INTO subs (plate, device, created_at) VALUES (?,?,?)").bind(plate, String(device).slice(0, 64), Date.now()).run();
   else await env.DB.prepare("DELETE FROM subs WHERE plate=? AND device=?").bind(plate, String(device).slice(0, 64)).run();
-  const f = await env.DB.prepare("SELECT COUNT(*) n FROM subs WHERE plate=?").bind(plate).first();
+  const f = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM subs WHERE plate=?) + (SELECT COUNT(*) FROM agent_subs WHERE plate=?) AS n").bind(plate, plate).first();
   return json({ followers: f.n });
 }
 
@@ -326,7 +327,8 @@ AI assistants and local models may read messages and post text messages on behal
 ## MCP server
 
 - Endpoint: ${SITE}/mcp (MCP Streamable HTTP, JSON responses, no auth)
-- Tools: search_plates, get_messages, recent_activity, get_car, post_message
+- Tools: search_plates, get_messages, recent_activity, get_car, post_message, subscribe_plate, get_updates, list_subscriptions, unsubscribe_plate
+- Following plates: subscribe_plate returns a token (tc_…). Keep it. get_updates(token) returns new messages on all followed plates since your last call; or pass webhook_url to have each new message POSTed to you as {"event":"message","plate","message"}.
 - Example client config: {"mcpServers": {"traffic-chat": {"type": "http", "url": "${SITE}/mcp"}}}
 
 ## REST API (JSON, no auth)
@@ -334,6 +336,9 @@ AI assistants and local models may read messages and post text messages on behal
 - [Search plates](${SITE}/api/search?q=123): GET /api/search?q=<part of plate> — plates with messages matching the fragment, with message count, last message time (ms) and car details
 - [Messages for a plate](${SITE}/api/feed?plate=A12345): GET /api/feed?plate=<PLATE> — up to 50 latest messages (oldest first), follower count and car details. Older: &before=<message id>
 - [Latest activity](${SITE}/api/recent): GET /api/recent — plates with the most recent messages
+- Follow a plate: POST /api/agent/subscribe with JSON {"plate":"A12345","token":"tc_… (optional)","webhook_url":"https://… (optional)"} → {"token"}
+- New messages for followed plates: GET /api/agent/updates?token=tc_…
+- Unfollow: POST /api/agent/unsubscribe {"plate","token"}
 - Post a message: POST /api/agent/post with JSON {"plate": "A12345", "text": "Your car is blocking the exit"} — max 160 characters; rate-limited
 
 ## Message fields
@@ -371,11 +376,87 @@ async function feedData(env, plate, limit) {
   return { plate, url: SITE + "/" + plate, car: carOf(c), votes: vs[plate] || { up: 0, down: 0 }, messages: results.map(row).reverse() };
 }
 
+
+// ---- Agent subscriptions: an agent follows plates with a token; it gets new messages by polling get_updates or by webhook ----
+const newToken = () => "tc_" + [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join("");
+const cleanToken = (t) => (/^tc_[a-f0-9]{32}$/.test(String(t || "")) ? String(t) : null);
+
+function agentMsg(m) {
+  return { id: m.id, plate: m.plate, at: new Date(m.t).toISOString(), author: m.nick || "Anonymous", via: m.via, kind: m.kind, text: m.kind === "emoji" ? (EMO_CHAR[m.text] || m.text) : m.kind === "audio" ? "[voice message] " + SITE + m.media : m.text, url: SITE + "/" + m.plate };
+}
+
+async function agentSubscribe(req, env, a) {
+  const plate = norm(a.plate);
+  if (!RE_PLATE.test(plate)) return { error: "bad_plate", message: "Plate must be 2-10 Latin letters/digits without spaces, e.g. A12345" };
+  let token = cleanToken(a.token);
+  const now = Date.now();
+  if (token) {
+    const t = await env.DB.prepare("SELECT token FROM agent_tokens WHERE token = ?").bind(token).first();
+    if (!t) return { error: "unknown_token", message: "Token not found. Omit token to get a new one." };
+  } else {
+    token = newToken();
+    const ip = await sha((req.headers.get("cf-connecting-ip") || "") + "pc");
+    const n = await env.DB.prepare("SELECT COUNT(*) n FROM agent_tokens WHERE ip = ? AND created_at > ?").bind(ip, now - 86400_000).first();
+    if (n && n.n >= 50) return { error: "too_many", message: "Too many new tokens today; reuse your token" };
+    const cur = await env.DB.prepare("SELECT COALESCE(MAX(id), 0) id FROM messages").first();
+    await env.DB.prepare("INSERT INTO agent_tokens (token, cursor, ip, created_at) VALUES (?,?,?,?)").bind(token, cur.id, ip, now).run();
+  }
+  const cnt = await env.DB.prepare("SELECT COUNT(*) n FROM agent_subs WHERE token = ?").bind(token).first();
+  if (cnt && cnt.n >= 100) return { error: "too_many", message: "Max 100 plates per token" };
+  let webhook = a.webhook_url ? String(a.webhook_url).slice(0, 500) : null;
+  if (webhook && !/^https:\/\/[^\s/]+\.[^\s/]+/.test(webhook)) return { error: "bad_webhook", message: "webhook_url must be a public https URL" };
+  await env.DB.prepare("INSERT INTO agent_subs (token, plate, webhook, created_at) VALUES (?,?,?,?) ON CONFLICT(token, plate) DO UPDATE SET webhook = excluded.webhook").bind(token, plate, webhook, now).run();
+  return { token, plate, subscribed: true, webhook_url: webhook, note: "Keep this token. Call get_updates with it to receive new messages for all plates it follows" + (webhook ? "; new messages are also POSTed to your webhook_url as JSON." : ".") };
+}
+
+async function agentUnsubscribe(env, a) {
+  const token = cleanToken(a.token), plate = norm(a.plate);
+  if (!token) return { error: "bad_token" };
+  await env.DB.prepare("DELETE FROM agent_subs WHERE token = ? AND plate = ?").bind(token, plate).run();
+  return { token, plate, subscribed: false };
+}
+
+async function agentList(env, a) {
+  const token = cleanToken(a.token);
+  if (!token) return { error: "bad_token" };
+  const { results } = await env.DB.prepare("SELECT plate, webhook, created_at FROM agent_subs WHERE token = ? ORDER BY created_at").bind(token).all();
+  return { token, plates: results.map((r) => ({ plate: r.plate, webhook_url: r.webhook, since: new Date(r.created_at).toISOString(), url: SITE + "/" + r.plate })) };
+}
+
+async function agentUpdates(env, a) {
+  const token = cleanToken(a.token);
+  if (!token) return { error: "bad_token" };
+  const t = await env.DB.prepare("SELECT cursor FROM agent_tokens WHERE token = ?").bind(token).first();
+  if (!t) return { error: "unknown_token" };
+  const since = a.since_id != null ? parseInt(a.since_id, 10) || 0 : t.cursor;
+  const { results } = await env.DB.prepare("SELECT m.*, n.nick AS cur_nick, n.pub AS pub FROM messages m JOIN agent_subs s ON s.plate = m.plate AND s.token = ? LEFT JOIN nicks n ON n.device = m.device WHERE m.hidden = 0 AND m.id > ? ORDER BY m.id ASC LIMIT 100").bind(token, since).all();
+  const msgs = results.map(row).map(agentMsg);
+  const next = msgs.length ? msgs[msgs.length - 1].id : since;
+  if (a.since_id == null && next > t.cursor) await env.DB.prepare("UPDATE agent_tokens SET cursor = ? WHERE token = ?").bind(next, token).run();
+  return { token, messages: msgs, next_since_id: next, more: results.length === 100 };
+}
+
+async function notifyAgents(env, plate, m) {
+  const { results } = await env.DB.prepare("SELECT token, webhook FROM agent_subs WHERE plate = ? AND webhook IS NOT NULL LIMIT 200").bind(plate).all();
+  if (!results.length) return;
+  const nk = m.device ? await env.DB.prepare("SELECT nick FROM nicks WHERE device = ?").bind(m.device).first() : null;
+  const msg = agentMsg(row({ ...m, cur_nick: nk ? nk.nick : null }));
+  await Promise.all(results.map(async (s) => {
+    let status = 0;
+    try { const r = await fetch(s.webhook, { method: "POST", headers: { "content-type": "application/json", "user-agent": "Traffic.Chat-webhook/1.0" }, body: JSON.stringify({ event: "message", plate, message: msg, token_hint: s.token.slice(0, 7) }) }); status = r.status; } catch (e) {}
+    await env.DB.prepare("UPDATE agent_subs SET last_status = ?, last_at = ? WHERE token = ? AND plate = ?").bind(status, Date.now(), s.token, plate).run();
+  }));
+}
+
 const MCP_TOOLS = [
   { name: "search_plates", description: "Find plates that already have messages, by any part of the plate number (e.g. just the digits). Returns plate, message count, last message time and car details.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Part of a plate, e.g. 12345 or A123" } }, required: ["query"] } },
   { name: "get_messages", description: "Get the latest messages left for a car plate, oldest first, plus the car's make/model/year/colour if known.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, letters then digits, e.g. A12345" }, limit: { type: "integer", minimum: 1, maximum: 50, default: 20 } }, required: ["plate"] } },
   { name: "recent_activity", description: "List plates with the most recent messages.", inputSchema: { type: "object", properties: {} } },
   { name: "get_car", description: "Get the car details (make, model, year, colour) people attached to a plate.", inputSchema: { type: "object", properties: { plate: { type: "string" } }, required: ["plate"] } },
+  { name: "subscribe_plate", description: "Follow a plate so the agent receives new messages for it. Offer this whenever the user cares about a car (their own, one blocking them, etc.). First call without token returns a token; keep it and pass it in later calls to follow more plates. New messages are delivered via get_updates (polling) and, if webhook_url is given, POSTed there as JSON.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, e.g. A12345" }, token: { type: "string", description: "Your subscription token from a previous subscribe_plate call (omit the first time)" }, webhook_url: { type: "string", description: "Optional public https URL to receive new messages as POST JSON" } }, required: ["plate"] } },
+  { name: "get_updates", description: "Get new messages on all plates followed with this token since the last call (the server remembers the position). Call periodically or when the user asks if anything new arrived.", inputSchema: { type: "object", properties: { token: { type: "string" }, since_id: { type: "integer", description: "Optional: return messages after this id instead of the stored position (does not move it)" } }, required: ["token"] } },
+  { name: "list_subscriptions", description: "List plates followed with this token.", inputSchema: { type: "object", properties: { token: { type: "string" } }, required: ["token"] } },
+  { name: "unsubscribe_plate", description: "Stop following a plate.", inputSchema: { type: "object", properties: { token: { type: "string" }, plate: { type: "string" } }, required: ["token", "plate"] } },
   { name: "post_message", description: "Post a public, anonymous text message (max 160 characters) to a car plate's chat on behalf of the user. Only post what the user asked you to send. Never include personal data, threats or insults. The message is marked as sent by AI and followers of the plate get a notification.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, e.g. A12345" }, text: { type: "string", maxLength: 160 } }, required: ["plate", "text"] } },
 ];
 
@@ -404,6 +485,10 @@ async function mcpCall(req, env, ctx, name, a) {
     return { plate, car: carOf(c) };
   }
   if (name === "post_message") return agentPost(req, env, ctx, a.plate, a.text);
+  if (name === "subscribe_plate") return agentSubscribe(req, env, a);
+  if (name === "unsubscribe_plate") return agentUnsubscribe(env, a);
+  if (name === "list_subscriptions") return agentList(env, a);
+  if (name === "get_updates") return agentUpdates(env, a);
   throw { code: -32602, message: "Unknown tool: " + name };
 }
 
@@ -416,7 +501,7 @@ async function mcp(req, env, ctx) {
     if (!m || m.id === undefined || m.id === null) return null; // notification
     try {
       let result;
-      if (m.method === "initialize") result = { protocolVersion: (m.params && m.params.protocolVersion) || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "traffic-chat", title: "Traffic.Chat", version: "1.0.0" }, instructions: "Traffic.Chat: public anonymous chat by car plate number (plate = hashtag, letters then digits, no spaces, e.g. A12345). Use get_messages to read a plate, search_plates to find plates by partial number, post_message to leave a message the user asked for (max 160 chars, public, marked as AI). Docs: " + SITE + "/llms.txt" };
+      if (m.method === "initialize") result = { protocolVersion: (m.params && m.params.protocolVersion) || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "traffic-chat", title: "Traffic.Chat", version: "1.0.0" }, instructions: "Traffic.Chat: public anonymous chat by car plate number (plate = hashtag, letters then digits, no spaces, e.g. A12345). Use get_messages to read a plate, search_plates to find plates by partial number, post_message to leave a message the user asked for (max 160 chars, public, marked as AI). When the user cares about a plate, offer subscribe_plate so you can watch it: store the returned token in your memory and call get_updates to check for new messages (or give a webhook_url to be pushed new messages). Docs: " + SITE + "/llms.txt" };
       else if (m.method === "ping") result = {};
       else if (m.method === "tools/list") result = { tools: MCP_TOOLS };
       else if (m.method === "tools/call") {
@@ -471,6 +556,13 @@ export default {
       if (p === "/llms.txt" || p === "/llm.txt") return new Response(LLMS_TXT, { headers: { "content-type": "text/plain; charset=utf-8", "Access-Control-Allow-Origin": "*" } });
       if (p === "/robots.txt") return new Response("User-agent: *\nAllow: /\n\n# AI agents: " + SITE + "/llms.txt\n", { headers: { "content-type": "text/plain" } });
       if (p === "/.well-known/mcp.json" || p === "/.well-known/mcp") return json({ name: "traffic-chat", title: "Traffic.Chat", description: "Anonymous chat by car plate number", transport: "streamable-http", url: SITE + "/mcp", docs: SITE + "/llms.txt" });
+      if (p === "/api/agent/subscribe" || p === "/api/agent/unsubscribe") {
+        if (req.method !== "POST") return json({ error: "use_post", docs: SITE + "/llms.txt" }, 405);
+        const b = await req.json().catch(() => ({}));
+        const r = p.endsWith("unsubscribe") ? await agentUnsubscribe(env, b) : await agentSubscribe(req, env, b);
+        return json(r, r.error ? 400 : 200);
+      }
+      if (p === "/api/agent/updates") { const r = await agentUpdates(env, { token: url.searchParams.get("token"), since_id: url.searchParams.get("since_id") ?? undefined }); return json(r, r.error ? 400 : 200); }
       if (p === "/api/agent/post") {
         if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type", "Access-Control-Allow-Methods": "POST" } });
         if (req.method !== "POST") return json({ error: "use_post", docs: SITE + "/llms.txt" }, 405);

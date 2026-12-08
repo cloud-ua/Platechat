@@ -8,3 +8,5 @@ CREATE TABLE IF NOT EXISTS push_subs (device TEXT PRIMARY KEY, endpoint TEXT NOT
 CREATE TABLE IF NOT EXISTS nicks (device TEXT PRIMARY KEY, nick TEXT, nick_key TEXT, changed_at INTEGER NOT NULL, pub TEXT);
 CREATE TABLE IF NOT EXISTS cars (plate TEXT PRIMARY KEY, make TEXT, model TEXT, year INTEGER, color TEXT, device TEXT, updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS votes (plate TEXT NOT NULL, device TEXT NOT NULL, v INTEGER NOT NULL, ip TEXT, created_at INTEGER NOT NULL, PRIMARY KEY(plate, device));
+CREATE TABLE IF NOT EXISTS agent_subs (token TEXT NOT NULL, plate TEXT NOT NULL, webhook TEXT, created_at INTEGER NOT NULL, last_status INTEGER, last_at INTEGER, PRIMARY KEY(token, plate));
+CREATE TABLE IF NOT EXISTS agent_tokens (token TEXT PRIMARY KEY, cursor INTEGER NOT NULL DEFAULT 0, ip TEXT, created_at INTEGER NOT NULL);
