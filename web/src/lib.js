@@ -17,6 +17,7 @@ export const T = ru ? {
   empty: 'Здесь пока тихо', emptySub: 'Напишите первое сообщение этой машине.',
   newFor: p => 'Новое сообщение для ' + p, subOn: 'Вы следите за номером. Новые сообщения придут уведомлением.',
   nickTitle: 'Ваш ник', nickHint: 'Необязательно. Показывается на ваших сообщениях вместо «Аноним». Менять можно раз в сутки.', nickPh: 'Например, Белая Камри', nickSave: 'Сохранить', nickClear: 'Писать анонимно', nickSet: 'Задать ник', nickAs: 'как', nickBad: 'Ник: от 2 до 24 символов', nickSaved: 'Ник сохранён',
+  carAdd: 'Добавить марку, модель, год, цвет', carTitle: 'Описание машины', make: 'Марка', model: 'Модель', year: 'Год', color: 'Цвет', none_: 'Не указано', other: 'Другая', carSave: 'Сохранить', carClear: 'Очистить', carSaved: 'Описание сохранено', carNote: 'Все поля необязательные. Описание видно всем, кто открывает номер.',
   newChat: p => 'Открыть новый чат ' + p, noMatch: 'Такого номера ещё нет — начните чат первым',
   profMsgs: (n, p) => n + ' ' + plural(n, 'сообщение', 'сообщения', 'сообщений') + ' · ' + p + ' ' + plural(p, 'номер', 'номера', 'номеров'), profNone: 'Профиль не найден', myMsgs: 'Мои сообщения', profNote: 'Здесь видны все сообщения под этим ником. Анонимные сообщения ни с кем не связаны.',
   nickWait: t => 'Сменить ник можно ' + t, nickNow: 'Сменить ник можно раз в сутки.',
@@ -40,6 +41,7 @@ export const T = ru ? {
   empty: 'Quiet here', emptySub: 'Write the first message to this car.',
   newFor: p => 'New message for ' + p, subOn: 'Followed. New messages for this plate will arrive as notifications.',
   nickTitle: 'Your nickname', nickHint: 'Optional. Shown on your messages instead of “Anonymous”. You can change it once a day.', nickPh: 'e.g. White Camry', nickSave: 'Save', nickClear: 'Write anonymously', nickSet: 'Set nickname', nickAs: 'as', nickBad: 'Nickname: 2 to 24 characters', nickSaved: 'Nickname saved',
+  carAdd: 'Add make, model, year, colour', carTitle: 'Car details', make: 'Make', model: 'Model', year: 'Year', color: 'Colour', none_: 'Not set', other: 'Other', carSave: 'Save', carClear: 'Clear', carSaved: 'Car details saved', carNote: 'All fields are optional. Details are visible to anyone who opens the plate.',
   newChat: p => 'Start a new chat ' + p, noMatch: 'No chats yet for this plate — start the first one',
   profMsgs: (n, p) => n + ' message' + (n == 1 ? '' : 's') + ' · ' + p + ' plate' + (p == 1 ? '' : 's'), profNone: 'Profile not found', myMsgs: 'My messages', profNote: 'All messages posted under this nickname. Anonymous messages are never linked to anyone.',
   nickWait: t => 'You can change it again ' + t, nickNow: 'You can change it once a day.',
@@ -131,3 +133,11 @@ export const onInstallChange = f => { installSubs.add(f); return () => installSu
 export const canPrompt = () => !!deferred;
 export async function promptInstall() { if (!deferred) return false; const e = deferred; deferred = null; e.prompt(); const r = await e.userChoice.catch(() => ({})); installSubs.forEach(f => f()); return r.outcome === 'accepted'; }
 export const isSafari = /safari/i.test(navigator.userAgent) && !/crios|fxios|edgios|chrome|android/i.test(navigator.userAgent);
+
+import { COLORS } from './cars.js';
+export const colorOf = k => COLORS.find(c => c[0] === k);
+export const carText = car => {
+  if (!car) return '';
+  const c = colorOf(car.color);
+  return [[car.make, car.model].filter(Boolean).join(' '), car.year, c ? c[ru ? 2 : 3] : null].filter(Boolean).join(' · ');
+};

@@ -31,7 +31,8 @@ async function feed(env, url) {
   const list = results.map(row);
   if (!after) list.reverse();
   const f = await env.DB.prepare("SELECT COUNT(*) n FROM subs WHERE plate=?").bind(plate).first();
-  return json({ plate, messages: list, followers: f ? f.n : 0 });
+  const c = await env.DB.prepare("SELECT * FROM cars WHERE plate=?").bind(plate).first();
+  return json({ plate, messages: list, followers: f ? f.n : 0, car: carOf(c) });
 }
 
 async function recent(env, url) {
@@ -42,7 +43,7 @@ async function recent(env, url) {
     const r = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t, MAX(id) last FROM messages WHERE hidden=0 AND plate IN (" + fol.map(() => "?").join(",") + ") GROUP BY plate").bind(...fol).all();
     followed = r.results;
   }
-  return json({ plates: results, followed, now: Date.now() });
+  return json({ plates: await attachCars(env, results), followed: await attachCars(env, followed), now: Date.now() });
 }
 
 async function post(req, env, ctx) {
@@ -172,12 +173,38 @@ async function setNick(req, env) {
   return json({ nick: n || null, uid: n ? pub : null, next_change: now + DAY, now });
 }
 
+const COLOR_KEYS = ["white","black","silver","grey","blue","red","brown","beige","gold","green","yellow","orange","purple"];
+const carOf = (c) => c ? { make: c.make, model: c.model, year: c.year, color: c.color } : null;
+async function attachCars(env, list) {
+  if (!list.length) return list;
+  const { results } = await env.DB.prepare("SELECT * FROM cars WHERE plate IN (" + list.map(() => "?").join(",") + ")").bind(...list.map((x) => x.plate)).all();
+  const by = {}; for (const c of results) by[c.plate] = c;
+  return list.map((x) => ({ ...x, car: carOf(by[x.plate]) }));
+}
+
+async function setCar(req, env) {
+  const b = await req.json().catch(() => ({}));
+  const plate = norm(b.plate), device = String(b.device || "").slice(0, 64);
+  if (!RE_PLATE.test(plate) || !device) return json({ error: "bad" }, 400);
+  const txt = (v) => { const s = String(v || "").replace(/[\u0000-\u001f\u007f<>]/g, "").trim(); return s ? s.slice(0, 30) : null; };
+  const make = txt(b.make), model = make ? txt(b.model) : null;
+  const y = parseInt(b.year, 10), year = y >= 1970 && y <= new Date().getFullYear() + 1 ? y : null;
+  const color = COLOR_KEYS.includes(b.color) ? b.color : null;
+  const now = Date.now();
+  const last = await env.DB.prepare("SELECT MAX(updated_at) t FROM cars WHERE device = ?").bind(device).first();
+  if (last && last.t && now - last.t < 5000) return json({ error: "slow_down" }, 429);
+  if (!make && !year && !color) await env.DB.prepare("DELETE FROM cars WHERE plate = ?").bind(plate).run();
+  else await env.DB.prepare("INSERT INTO cars (plate, make, model, year, color, device, updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(plate) DO UPDATE SET make=excluded.make, model=excluded.model, year=excluded.year, color=excluded.color, device=excluded.device, updated_at=excluded.updated_at")
+    .bind(plate, make, model, year, color, device, now).run();
+  return json({ car: make || year || color ? { make, model, year, color } : null });
+}
+
 async function search(env, url) {
   const q = norm(url.searchParams.get("q")).slice(0, 10);
   if (!q) return json({ q, plates: [] });
   const { results } = await env.DB.prepare("SELECT plate, COUNT(*) n, MAX(created_at) t FROM messages WHERE hidden=0 AND plate LIKE ? GROUP BY plate ORDER BY (plate = ?) DESC, (plate LIKE ?) DESC, t DESC LIMIT 8")
     .bind("%" + q + "%", q, q + "%").all();
-  return json({ q, plates: results, now: Date.now() });
+  return json({ q, plates: await attachCars(env, results), now: Date.now() });
 }
 
 async function user(env, url) {
@@ -281,6 +308,7 @@ export default {
       if (p === "/api/me" && req.method === "GET") return me(env, url);
       if (p === "/api/user" && req.method === "GET") return user(env, url);
       if (p === "/api/search" && req.method === "GET") return search(env, url);
+      if (p === "/api/car" && req.method === "POST") return setCar(req, env);
       if (p === "/api/nick" && req.method === "POST") return setNick(req, env);
       if (p === "/api/push" && req.method === "POST") return pushSub(req, env);
       if (p === "/api/vapid") return json({ key: VAPID_PUBLIC });

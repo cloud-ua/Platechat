@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, enablePush, isIOS, isSafari, standalone, onInstallChange, promptInstall } from './lib.js';
+import { MAKES, OTHER, COLORS, YEARS } from './cars.js';
+import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, enablePush, carText, colorOf, isIOS, isSafari, standalone, onInstallChange, promptInstall } from './lib.js';
 
 const fromUid = () => { const m = location.pathname.match(/^\/u\/([a-f0-9]{6,16})$/); return m ? m[1] : null; };
 const fromPath = () => { const p = norm(decodeURIComponent(location.pathname.slice(1))); return OKP.test(p) ? p : null; };
@@ -110,6 +111,50 @@ function Profile({ uid, go, toast, myUid }) {
   </>;
 }
 
+
+function CarDot({ car }) {
+  const c = colorOf(car && car.color);
+  return c ? <i className="cdot" style={{ background: c[1] }} /> : null;
+}
+
+function CarSheet({ plate, car, setCar, close, toast }) {
+  const [make, setMake] = useState(car?.make || '');
+  const [model, setModel] = useState(car?.model || '');
+  const [year, setYear] = useState(car?.year ? String(car.year) : '');
+  const [color, setColor] = useState(car?.color || '');
+  const [busy, setBusy] = useState(false);
+  const models = make && MAKES[make] ? [...MAKES[make], OTHER] : make ? [OTHER] : [];
+  const save = async clear => {
+    setBusy(true);
+    const body = clear ? { plate, device } : { plate, device, make, model, year, color };
+    const { ok, status, d } = await postJson('/api/car', body).catch(() => ({}));
+    setBusy(false);
+    if (status === 429) return toast(T.slow);
+    if (!ok) return toast(T.err);
+    setCar(d.car); toast(T.carSaved); close();
+  };
+  return <div className="sheet" onClick={close}>
+    <form className="card carf" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); save(false); }}>
+      <h2>{T.carTitle} · {plate}</h2>
+      <p className="hint">{T.carNote}</p>
+      <label>{T.make}<select value={make} onChange={e => { setMake(e.target.value); setModel(''); }}>
+        <option value="">{T.none_}</option>{Object.keys(MAKES).map(m => <option key={m}>{m}</option>)}<option value={OTHER}>{T.other}</option></select></label>
+      <label>{T.model}<select value={model} onChange={e => setModel(e.target.value)} disabled={!make}>
+        <option value="">{T.none_}</option>{models.map(m => <option key={m} value={m}>{m === OTHER ? T.other : m}</option>)}</select></label>
+      <div className="two">
+        <label>{T.year}<select value={year} onChange={e => setYear(e.target.value)}>
+          <option value="">{T.none_}</option>{YEARS.map(y => <option key={y}>{y}</option>)}</select></label>
+        <label>{T.color}<select value={color} onChange={e => setColor(e.target.value)}>
+          <option value="">{T.none_}</option>{COLORS.map(c => <option key={c[0]} value={c[0]}>{c[document.documentElement.lang === 'ru' ? 2 : 3]}</option>)}</select></label>
+      </div>
+      <div className="swatches">{COLORS.map(c => <button type="button" key={c[0]} aria-label={c[3]} className={color === c[0] ? 'on' : ''} style={{ background: c[1] }} onClick={() => setColor(color === c[0] ? '' : c[0])} />)}</div>
+      <button className="ok" disabled={busy}>{T.carSave}</button>
+      {car && <button type="button" className="ghost" onClick={() => save(true)} disabled={busy}>{T.carClear}</button>}
+      <button type="button" className="ghost" onClick={close}>{T.cancel}</button>
+    </form>
+  </div>;
+}
+
 function NickSheet({ me, setMe, close, toast, goUser }) {
   const [val, setVal] = useState(me.nick || '');
   const [busy, setBusy] = useState(false);
@@ -165,7 +210,7 @@ function Install({ compact, toast }) {
 function PlateRow({ p, ago, unread, go }) {
   return <button className={'row' + (unread ? ' new' : '')} onClick={() => go(p.plate)}>
     <span className="chip">{p.plate}</span>
-    <span className="n">{T.msgs(p.n || 0)}{unread && <span className="dot" />}</span>
+    <span className="n">{p.car && <CarDot car={p.car} />}{p.car ? carText(p.car) + ' · ' : ''}{T.msgs(p.n || 0)}{unread && <span className="dot" />}</span>
     <span className="ago">{p.t ? ago(p.t) : ''}</span>
   </button>;
 }
@@ -227,7 +272,7 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
           {items.map((p, i) => <button type="button" key={p.kind + p.plate} role="option" aria-selected={i === hi} className={'acrow' + (i === hi ? ' hi' : '') + (p.kind === 'new' ? ' new' : '')}
               onMouseDown={e => e.preventDefault()} onClick={() => pick(p.plate)} onMouseEnter={() => setHi(i)}>
             <span className="chip">{p.kind === 'have' ? hl(p.plate, val) : p.plate}</span>
-            {p.kind === 'have' ? <><span className="n">{T.msgs(p.n)}</span><span className="ago">{ago(p.t)}</span></> : <span className="n">{T.newChat('')}<b>→</b></span>}
+            {p.kind === 'have' ? <><span className="n">{p.car && <CarDot car={p.car} />}{p.car ? carText(p.car) + ' · ' : ''}{T.msgs(p.n)}</span><span className="ago">{ago(p.t)}</span></> : <span className="n">{T.newChat('')}<b>→</b></span>}
           </button>)}
           {!items.length && <p className="acnone">{T.noMatch}</p>}
         </div>}
@@ -251,12 +296,15 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
 function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
   const [msgs, setMsgs] = useState([]);
   const [followers, setFollowers] = useState(null);
+  const [car, setCar] = useState(undefined);
+  const [carOpen, setCarOpen] = useState(false);
   const [hasOlder, setHasOlder] = useState(false);
   const [armed, setArmed] = useState(null);
   const [fresh, setFresh] = useState(new Set());
   const main = useRef(null);
   const last = useRef(0), first = useRef(0), stick = useRef(true), keepTop = useRef(null);
   const subbed = subs[plate] !== undefined;
+  const carOpenRef = useRef(false); carOpenRef.current = carOpen;
 
   const markSeen = useCallback(id => { if (id) saveSubs(s => { if (s[plate] !== undefined && id > s[plate]) s[plate] = id; return s; }); }, [plate, saveSubs]);
 
@@ -265,7 +313,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
     (async () => {
       const { ok, d } = await api('/api/feed?plate=' + plate).catch(() => ({}));
       if (dead) return; if (!ok) return toast(T.err);
-      const m = d.messages || []; setMsgs(m); setFollowers(d.followers);
+      const m = d.messages || []; setMsgs(m); setFollowers(d.followers); setCar(d.car);
       last.current = m.length ? m[m.length - 1].id : 0; first.current = m.length ? m[0].id : 0; setHasOlder(m.length >= 50);
       markSeen(last.current);
     })();
@@ -273,7 +321,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
       if (document.hidden) return;
       const { ok, d } = await api('/api/feed?plate=' + plate + '&after=' + last.current).catch(() => ({}));
       if (dead || !ok) return;
-      setFollowers(d.followers);
+      setFollowers(d.followers); setCar(c => carOpenRef.current ? c : d.car);
       const add = d.messages || []; if (!add.length) return;
       setMsgs(m => { const ids = new Set(m.map(x => x.id)); return m.concat(add.filter(x => !ids.has(x.id))); });
       last.current = Math.max(last.current, add[add.length - 1].id); markSeen(last.current);
@@ -342,6 +390,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
       </div>
       <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}<span className={'hintf' + (subbed ? ' on' : '')}>{subbed ? '🔔 ' + T.subHintOn : '🔔 ' + T.subHint}</span></p>
       <div className="plate"><b>Plate<br />#</b><span>{plate}</span></div>
+      {car !== undefined && <button className="carl" onClick={() => setCarOpen(true)}>{car ? <><CarDot car={car} />{carText(car)} <em>✎</em></> : <>🚗 {T.carAdd} <em>+</em></>}</button>}
     </div></header>
     <main ref={main} onScroll={onScroll}><div className="in gut list">
       {hasOlder && <button className="more" onClick={older}>{T.older}</button>}
@@ -358,6 +407,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
         </div>;
       })}
     </div></main>
+    {carOpen && <CarSheet plate={plate} car={car} setCar={setCar} close={() => setCarOpen(false)} toast={toast} />}
     <Composer plate={plate} send={send} toast={toast} nick={nick} openNick={openNick} />
   </>;
 }
