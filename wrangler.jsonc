@@ -3,8 +3,8 @@
   "main": "dist/worker.js",
   "compatibility_date": "2026-11-01",
   "build": { "command": "node build.mjs" },
-  "d1_databases": [{ "binding": "DB", "database_name": "platechat", "database_id": "1def11d2-8aec-47dd-af54-8ed2808f618f" }],
-  "kv_namespaces": [{ "binding": "MEDIA", "id": "ee4b98a2e8a846d58eea88dbcda81bb1" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "platechat", "database_id": "ef78c4e6-f8f6-4a4a-abb0-60a66b991113" }],
+  "kv_namespaces": [{ "binding": "MEDIA", "id": "bb61668e8ada4127b7e66a30588b3dd1" }],
   "ai": { "binding": "AI" },
   "observability": { "enabled": true }
   // ADMIN_KEY is a secret: set it in the Cloudflare dashboard (Settings, Variables and Secrets)
