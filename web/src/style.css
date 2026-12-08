@@ -87,3 +87,16 @@ footer{background:var(--panel);border-top:1px solid var(--line);padding-top:10px
 .toast.alert{background:var(--red)}
 @media (prefers-reduced-motion:reduce){.rec .live,.msg.fresh{animation:none}}
 .find .plate input{font-size:clamp(28px,8vw,38px)}
+
+.acts{display:flex;gap:8px;align-items:center}
+.inst{display:flex;align-items:center;gap:6px;border:0;background:#fff;color:#111;border-radius:999px;padding:7px 14px 7px 10px;font-size:15px;font-weight:600;white-space:nowrap}
+.inst svg{width:18px;height:18px}
+.inst.sm{padding:7px;background:#2a2e34;color:#eef0f2}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;display:flex;align-items:flex-end;justify-content:center;padding:16px;padding-bottom:calc(env(safe-area-inset-bottom,0px) + 16px)}
+.card{background:var(--panel);color:var(--ink);border-radius:20px;padding:22px 20px;max-width:440px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.4)}
+.card img{border-radius:14px;display:block}
+.card h2{margin:12px 0 6px}
+.card ol{margin:0 0 16px;padding-left:20px;line-height:1.5}
+.card li{margin-bottom:6px}
+.card .ok{width:100%;border:0;border-radius:12px;background:var(--red);color:#fff;font-weight:600;padding:12px;font-size:16px}
+@media (min-width:600px){.sheet{align-items:center}}

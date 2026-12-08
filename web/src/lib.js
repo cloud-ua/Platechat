@@ -16,6 +16,10 @@ export const T = ru ? {
   mic: 'Нет доступа к микрофону', cancel: 'Отмена', send: 'Отправить', yest: 'вчера',
   empty: 'Здесь пока тихо', emptySub: 'Напишите первое сообщение этой машине.',
   newFor: p => 'Новое сообщение для ' + p, subOn: 'Подписка оформлена. Новые сообщения по этому номеру придут уведомлением.',
+  install: 'Установить', installTitle: 'Установить Drivers Chat', installed: 'Приложение установлено', close: 'Понятно',
+  iosSteps: ['Нажмите кнопку «Поделиться» внизу Safari (квадрат со стрелкой вверх).', 'Пролистайте и выберите «На экран Домой».', 'Нажмите «Добавить». Иконка Drivers Chat появится на экране телефона.'],
+  iosNotSafari: 'Откройте mtdubai.com в Safari: на iPhone установить приложение можно только из Safari.',
+  otherSteps: ['Откройте меню браузера (⋮ или ⋯).', 'Выберите «Установить приложение» или «Добавить на главный экран».', 'Подтвердите. Иконка Drivers Chat появится рядом с другими приложениями.'],
   pushDenied: 'Уведомления запрещены в настройках браузера. Пока приложение открыто, сообщения придут со звуком.', pushIOS: 'На iPhone уведомления работают, если добавить приложение на экран «Домой»: Поделиться → На экран Домой.',
   note: 'Без регистрации. Все сообщения анонимные и видны всем, кто откроет номер. Сообщения с тремя жалобами скрываются.',
 } : {
@@ -31,6 +35,10 @@ export const T = ru ? {
   mic: 'No microphone access', cancel: 'Cancel', send: 'Send', yest: 'yesterday',
   empty: 'Quiet here', emptySub: 'Write the first message to this car.',
   newFor: p => 'New message for ' + p, subOn: 'Subscribed. New messages for this plate will arrive as notifications.',
+  install: 'Install', installTitle: 'Install Drivers Chat', installed: 'App installed', close: 'Got it',
+  iosSteps: ['Tap the Share button at the bottom of Safari (square with an up arrow).', 'Scroll and choose “Add to Home Screen”.', 'Tap “Add”. The Drivers Chat icon appears on your home screen.'],
+  iosNotSafari: 'Open mtdubai.com in Safari: on iPhone, apps can only be installed from Safari.',
+  otherSteps: ['Open the browser menu (⋮ or ⋯).', 'Choose “Install app” or “Add to Home screen”.', 'Confirm. The Drivers Chat icon appears with your other apps.'],
   pushDenied: 'Notifications are blocked in browser settings. While the app is open, messages arrive with a sound.', pushIOS: 'On iPhone, notifications work once you add the app to the Home Screen: Share → Add to Home Screen.',
   note: 'No sign-up. All messages are anonymous and visible to anyone who opens the plate. Messages with three reports are hidden.',
 };
@@ -106,3 +114,12 @@ export async function enablePush(ask) {
     return 'ok';
   } catch (e) { return 'error'; }
 }
+
+// Install prompt (Android / desktop Chrome, Edge). iOS has no prompt, so the UI shows steps instead.
+let deferred = null; const installSubs = new Set();
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; installSubs.forEach(f => f()); });
+window.addEventListener('appinstalled', () => { deferred = null; installSubs.forEach(f => f()); });
+export const onInstallChange = f => { installSubs.add(f); return () => installSubs.delete(f); };
+export const canPrompt = () => !!deferred;
+export async function promptInstall() { if (!deferred) return false; const e = deferred; deferred = null; e.prompt(); const r = await e.userChoice.catch(() => ({})); installSubs.forEach(f => f()); return r.outcome === 'accepted'; }
+export const isSafari = /safari/i.test(navigator.userAgent) && !/crios|fxios|edgios|chrome|android/i.test(navigator.userAgent);

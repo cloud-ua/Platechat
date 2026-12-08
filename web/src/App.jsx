@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, enablePush } from './lib.js';
+import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, enablePush, isIOS, isSafari, standalone, onInstallChange, promptInstall } from './lib.js';
 
 const fromPath = () => { const p = norm(decodeURIComponent(location.pathname.slice(1))); return OKP.test(p) ? p : null; };
 
@@ -9,6 +9,7 @@ const Ico = {
   back: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M15 5l-7 7 7 7" /></svg>,
   mic: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>,
   send: <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12 2-12 2z" /></svg>,
+  dl: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>,
   smile: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2" /><circle cx="9" cy="10" r=".6" fill="currentColor" /><circle cx="15" cy="10" r=".6" fill="currentColor" /></svg>,
 };
 
@@ -74,6 +75,30 @@ export default function App() {
   </>;
 }
 
+
+function Install({ compact, toast }) {
+  const [, re] = useState(0);
+  const [open, setOpen] = useState(false);
+  useEffect(() => onInstallChange(() => re(x => x + 1)), []);
+  if (standalone) return null;
+  const click = async () => {
+    if (await promptInstall()) return toast(T.installed);
+    setOpen(true);
+  };
+  const steps = isIOS ? (isSafari ? T.iosSteps : null) : T.otherSteps;
+  return <>
+    <button className={'inst' + (compact ? ' sm' : '')} onClick={click} aria-label={T.install}>{Ico.dl}{!compact && <span>{T.install}</span>}</button>
+    {open && <div className="sheet" onClick={() => setOpen(false)}>
+      <div className="card" onClick={e => e.stopPropagation()}>
+        <img src="/icon-192.png" alt="" width="64" height="64" />
+        <h2>{T.installTitle}</h2>
+        {steps ? <ol>{steps.map((x, i) => <li key={i}>{x}</li>)}</ol> : <p>{T.iosNotSafari}</p>}
+        <button className="ok" onClick={() => setOpen(false)}>{T.close}</button>
+      </div>
+    </div>}
+  </>;
+}
+
 function PlateRow({ p, ago, unread, go }) {
   return <button className={'row' + (unread ? ' new' : '')} onClick={() => go(p.plate)}>
     <span className="chip">{p.plate}</span>
@@ -104,7 +129,7 @@ function Home({ go, toast, home, subs, ago }) {
 
   return <>
     <header className="gut"><div className="in">
-      <div className="bar"><span className="brand"><i />Drivers Chat</span></div>
+      <div className="bar"><span className="brand"><i />Drivers Chat</span><Install toast={toast} /></div>
       <p className="lead">{T.lead}</p>
       <form className="find" onSubmit={submit} autoComplete="off">
         <label className="plate"><b>UAE<br />#</b>
@@ -215,7 +240,8 @@ function Chat({ plate, go, toast, subs, saveSubs }) {
     <header className="gut"><div className="in big">
       <div className="bar">
         <button className="back" onClick={() => go(null)}>{Ico.back}{T.back}</button>
-        <button className={'fol' + (subbed ? ' on' : '')} onClick={toggleSub}>{subbed ? T.subbed + ' ✓' : T.sub}</button>
+        <span className="acts"><Install compact toast={toast} />
+        <button className={'fol' + (subbed ? ' on' : '')} onClick={toggleSub}>{subbed ? T.subbed + ' ✓' : T.sub}</button></span>
       </div>
       <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}</p>
       <div className="plate"><b>UAE<br />#</b><span>{plate}</span></div>
