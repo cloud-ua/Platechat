@@ -16,7 +16,7 @@ function b64(buf) {
   return btoa(s);
 }
 
-const row = (r) => ({ id: r.id, nick: r.nick || null, kind: r.kind, text: r.text, media: r.media ? "/m/" + r.media : null, mime: r.mime, t: r.created_at });
+const row = (r) => ({ id: r.id, nick: r.cur_nick || null, uid: r.cur_nick ? r.pub : null, plate: r.plate, kind: r.kind, text: r.text, media: r.media ? "/m/" + r.media : null, mime: r.mime, t: r.created_at });
 
 async function feed(env, url) {
   const plate = norm(url.searchParams.get("plate"));
@@ -24,9 +24,9 @@ async function feed(env, url) {
   const after = +url.searchParams.get("after") || 0;
   const before = +url.searchParams.get("before") || 0;
   let q;
-  if (after) q = env.DB.prepare("SELECT * FROM messages WHERE plate=? AND hidden=0 AND id>? ORDER BY id ASC LIMIT 100").bind(plate, after);
-  else if (before) q = env.DB.prepare("SELECT * FROM messages WHERE plate=? AND hidden=0 AND id<? ORDER BY id DESC LIMIT 50").bind(plate, before);
-  else q = env.DB.prepare("SELECT * FROM messages WHERE plate=? AND hidden=0 ORDER BY id DESC LIMIT 50").bind(plate);
+  if (after) q = env.DB.prepare("SELECT m.*, n.nick AS cur_nick, n.pub AS pub FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.plate=? AND m.hidden=0 AND m.id>? ORDER BY m.id ASC LIMIT 100").bind(plate, after);
+  else if (before) q = env.DB.prepare("SELECT m.*, n.nick AS cur_nick, n.pub AS pub FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.plate=? AND m.hidden=0 AND m.id<? ORDER BY m.id DESC LIMIT 50").bind(plate, before);
+  else q = env.DB.prepare("SELECT m.*, n.nick AS cur_nick, n.pub AS pub FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.plate=? AND m.hidden=0 ORDER BY m.id DESC LIMIT 50").bind(plate);
   const { results } = await q.all();
   const list = results.map(row);
   if (!after) list.reverse();
@@ -76,11 +76,11 @@ async function post(req, env, ctx) {
     if (!EMOJI.includes(text)) return json({ error: "bad_emoji" }, 400);
   } else if (!text) return json({ error: "empty" }, 400);
 
-  const nk = await env.DB.prepare("SELECT nick FROM nicks WHERE device = ?").bind(device).first();
+  const nk = await env.DB.prepare("SELECT nick, pub FROM nicks WHERE device = ?").bind(device).first();
   const r = await env.DB.prepare("INSERT INTO messages (plate, kind, text, media, mime, created_at, device, ip, nick) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *")
     .bind(plate, kind, body || null, media, mime, now, device, ip, nk ? nk.nick : null).first();
   if (ctx) ctx.waitUntil(notify(env, plate, device, r));
-  return json({ message: row(r) });
+  return json({ message: row({ ...r, cur_nick: nk ? nk.nick : null, pub: nk ? nk.pub : null }) });
 }
 
 
@@ -152,8 +152,8 @@ const cleanNick = (s) => String(s || "").replace(/[\u0000-\u001f\u007f<>]/g, "")
 async function me(env, url) {
   const device = String(url.searchParams.get("device") || "").slice(0, 64);
   if (!device) return json({ error: "bad" }, 400);
-  const r = await env.DB.prepare("SELECT nick, changed_at FROM nicks WHERE device = ?").bind(device).first();
-  return json({ nick: r ? r.nick : null, next_change: r ? r.changed_at + DAY : 0, now: Date.now() });
+  const r = await env.DB.prepare("SELECT nick, changed_at, pub FROM nicks WHERE device = ?").bind(device).first();
+  return json({ nick: r ? r.nick : null, uid: r && r.nick ? r.pub : null, next_change: r ? r.changed_at + DAY : 0, now: Date.now() });
 }
 
 async function setNick(req, env) {
@@ -164,11 +164,21 @@ async function setNick(req, env) {
   if (n && ([...n].length < 2 || [...n].length > 24)) return json({ error: "bad_nick" }, 400);
   if (/^(anonymous|аноним|admin|админ|moderator|модератор)$/i.test(n)) return json({ error: "bad_nick" }, 400);
   const now = Date.now();
-  const r = await env.DB.prepare("SELECT nick, changed_at FROM nicks WHERE device = ?").bind(d).first();
-  if (r && (r.nick || null) === (n || null)) return json({ nick: r.nick, next_change: r.changed_at + DAY, now });
+  const r = await env.DB.prepare("SELECT nick, changed_at, pub FROM nicks WHERE device = ?").bind(d).first();
+  if (r && (r.nick || null) === (n || null)) return json({ nick: r.nick, uid: r.nick ? r.pub : null, next_change: r.changed_at + DAY, now });
   if (r && now - r.changed_at < DAY) return json({ error: "too_soon", next_change: r.changed_at + DAY, now }, 429);
-  await env.DB.prepare("INSERT INTO nicks (device, nick, changed_at) VALUES (?,?,?) ON CONFLICT(device) DO UPDATE SET nick = excluded.nick, changed_at = excluded.changed_at").bind(d, n || null, now).run();
-  return json({ nick: n || null, next_change: now + DAY, now });
+  const pub = (r && r.pub) || [...crypto.getRandomValues(new Uint8Array(5))].map((x) => x.toString(16).padStart(2, "0")).join("");
+  await env.DB.prepare("INSERT INTO nicks (device, nick, changed_at, pub) VALUES (?,?,?,?) ON CONFLICT(device) DO UPDATE SET nick = excluded.nick, changed_at = excluded.changed_at, pub = COALESCE(nicks.pub, excluded.pub)").bind(d, n || null, now, pub).run();
+  return json({ nick: n || null, uid: n ? pub : null, next_change: now + DAY, now });
+}
+
+async function user(env, url) {
+  const id = String(url.searchParams.get("id") || "").toLowerCase().replace(/[^a-f0-9]/g, "");
+  const u = id && await env.DB.prepare("SELECT nick, device, pub FROM nicks WHERE pub = ? AND nick IS NOT NULL").bind(id).first();
+  if (!u) return json({ error: "not_found" }, 404);
+  const { results } = await env.DB.prepare("SELECT * FROM messages WHERE device = ? AND hidden = 0 ORDER BY id DESC LIMIT 100").bind(u.device).all();
+  const st = await env.DB.prepare("SELECT COUNT(*) n, COUNT(DISTINCT plate) p FROM messages WHERE device = ? AND hidden = 0").bind(u.device).first();
+  return json({ uid: u.pub, nick: u.nick, total: st.n, plates: st.p, messages: results.map((r) => row({ ...r, cur_nick: u.nick, pub: u.pub })) });
 }
 
 async function sub(req, env) {
@@ -261,6 +271,7 @@ export default {
       if (p === "/api/recent" && req.method === "GET") return recent(env, url);
       if (p === "/api/post" && req.method === "POST") return post(req, env, ctx);
       if (p === "/api/me" && req.method === "GET") return me(env, url);
+      if (p === "/api/user" && req.method === "GET") return user(env, url);
       if (p === "/api/nick" && req.method === "POST") return setNick(req, env);
       if (p === "/api/push" && req.method === "POST") return pushSub(req, env);
       if (p === "/api/vapid") return json({ key: VAPID_PUBLIC });

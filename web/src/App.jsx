@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, enablePush, isIOS, isSafari, standalone, onInstallChange, promptInstall } from './lib.js';
 
+const fromUid = () => { const m = location.pathname.match(/^\/u\/([a-f0-9]{6,16})$/); return m ? m[1] : null; };
 const fromPath = () => { const p = norm(decodeURIComponent(location.pathname.slice(1))); return OKP.test(p) ? p : null; };
 
 const Ico = {
@@ -20,12 +21,13 @@ function Emoji({ k, cls }) {
 
 export default function App() {
   const [plate, setPlate] = useState(fromPath);
+  const [uid, setUid] = useState(fromUid);
   const [subs, setSubs] = useState(() => ls.get('pc_subs', {}));   // plate -> last seen message id
   const [home, setHome] = useState(null);
   const [toasts, setToasts] = useState([]);
-  const [me, setMe] = useState({ nick: ls.get('pc_nick', null), next: 0 });
+  const [me, setMe] = useState({ nick: ls.get('pc_nick', null), uid: null, next: 0 });
   const [nickOpen, setNickOpen] = useState(false);
-  useEffect(() => { api('/api/me?device=' + device).then(({ ok, d }) => { if (ok) { setMe({ nick: d.nick, next: d.next_change - d.now + Date.now() }); ls.set('pc_nick', d.nick); } }).catch(() => {}); }, []);
+  useEffect(() => { api('/api/me?device=' + device).then(({ ok, d }) => { if (ok) { setMe({ nick: d.nick, uid: d.uid, next: d.next_change - d.now + Date.now() }); ls.set('pc_nick', d.nick); } }).catch(() => {}); }, []);
   const nickProps = { nick: me.nick, openNick: () => setNickOpen(true) };
   const [, tick] = useState(0);
   const skew = useRef(0);
@@ -40,8 +42,9 @@ export default function App() {
   }, []);
   const saveSubs = useCallback(fn => setSubs(s => { const n = fn({ ...s }); ls.set('pc_subs', n); return n; }), []);
 
-  const go = useCallback(p => { const n = p ? norm(p) : null; history.pushState(null, '', n ? '/' + n : '/'); setPlate(n); }, []);
-  useEffect(() => { const f = () => setPlate(fromPath()); addEventListener('popstate', f); return () => removeEventListener('popstate', f); }, []);
+  const go = useCallback(p => { const n = p ? norm(p) : null; history.pushState(null, '', n ? '/' + n : '/'); setUid(null); setPlate(n); }, []);
+  const goUser = useCallback(id => { history.pushState(null, '', '/u/' + id); setPlate(null); setUid(id); }, []);
+  useEffect(() => { const f = () => { setPlate(fromPath()); setUid(fromUid()); }; addEventListener('popstate', f); return () => removeEventListener('popstate', f); }, []);
 
   // One poll for the home list and for subscription alerts.
   const loadHome = useCallback(async () => {
@@ -65,16 +68,17 @@ export default function App() {
     document.addEventListener('visibilitychange', vis);
     return () => { clearInterval(iv); clearInterval(iv2); document.removeEventListener('visibilitychange', vis); };
   }, [loadHome]);
-  useEffect(() => { if (!plate) loadHome(); }, [plate, loadHome]);
+  useEffect(() => { if (!plate && !uid) loadHome(); }, [plate, uid, loadHome]);
   useEffect(() => { if (Object.keys(subsRef.current).length) enablePush(false); }, []);
 
   const ago = t => T.ago(Math.max(0, Math.round((Date.now() + skew.current - t) / 1000)));
 
   return <>
-    {plate
-      ? <Chat key={plate} plate={plate} go={go} toast={toast} subs={subs} saveSubs={saveSubs} {...nickProps} />
+    {uid ? <Profile key={uid} uid={uid} go={go} toast={toast} myUid={me.uid} />
+      : plate
+      ? <Chat key={plate} plate={plate} go={go} goUser={goUser} toast={toast} subs={subs} saveSubs={saveSubs} {...nickProps} />
       : <Home go={go} toast={toast} home={home} subs={subs} ago={ago} {...nickProps} />}
-    {nickOpen && <NickSheet me={me} setMe={setMe} close={() => setNickOpen(false)} toast={toast} />}
+    {nickOpen && <NickSheet me={me} setMe={setMe} close={() => setNickOpen(false)} toast={toast} goUser={id => { setNickOpen(false); goUser(id); }} />}
     <div className="toasts">{toasts.map(t =>
       <button key={t.id} className={'toast' + (t.alert ? ' alert' : '')} onClick={() => t.plate && go(t.plate)}>{t.text}</button>)}</div>
   </>;
@@ -82,7 +86,31 @@ export default function App() {
 
 
 
-function NickSheet({ me, setMe, close, toast }) {
+
+function Profile({ uid, go, toast, myUid }) {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState(false);
+  useEffect(() => { api('/api/user?id=' + uid).then(({ ok, d }) => ok ? setD(d) : setErr(true)).catch(() => setErr(true)); }, [uid]);
+  return <>
+    <header className="gut"><div className="in">
+      <div className="bar"><button className="back" onClick={() => history.length > 1 ? history.back() : go(null)}>{Ico.back}{T.back}</button></div>
+      <h1 className="pname">👤 {d ? d.nick : err ? T.profNone : '…'}{d && myUid === d.uid ? ' (' + T.you + ')' : ''}</h1>
+      {d && <p className="lead">{T.profMsgs(d.total, d.plates)}</p>}
+    </div></header>
+    <main><div className="in gut list">
+      {d && d.messages.map(m => <div key={m.id} className="pmsg">
+        <button className="chip" onClick={() => go(m.plate)}>{m.plate}</button>
+        <div className={'msg' + (m.kind === 'emoji' ? ' emo' : '')}>
+          {m.kind === 'emoji' ? <Emoji k={m.text} cls /> : m.kind === 'audio' ? <audio controls preload="none" src={m.media} /> : <p>{m.text}</p>}
+          <div className="meta"><span>{fmtTime(m.t)}</span></div>
+        </div>
+      </div>)}
+      {d && <p className="note">{T.profNote}</p>}
+    </div></main>
+  </>;
+}
+
+function NickSheet({ me, setMe, close, toast, goUser }) {
   const [val, setVal] = useState(me.nick || '');
   const [busy, setBusy] = useState(false);
   const locked = me.next > Date.now();
@@ -95,7 +123,7 @@ function NickSheet({ me, setMe, close, toast }) {
     setBusy(false);
     if (status === 429) { setMe(m => ({ ...m, next: d.next_change - d.now + Date.now() })); return toast(T.nickWait(new Date(d.next_change - d.now + Date.now()).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }))); }
     if (!ok) return toast(d?.error === 'bad_nick' ? T.nickBad : T.err);
-    setMe({ nick: d.nick, next: d.next_change - d.now + Date.now() }); ls.set('pc_nick', d.nick); toast(T.nickSaved); close();
+    setMe({ nick: d.nick, uid: d.uid, next: d.next_change - d.now + Date.now() }); ls.set('pc_nick', d.nick); toast(T.nickSaved); close();
   };
   return <div className="sheet" onClick={close}>
     <form className="card" onClick={e => e.stopPropagation()} onSubmit={e => { e.preventDefault(); save(val); }}>
@@ -105,6 +133,7 @@ function NickSheet({ me, setMe, close, toast }) {
       {locked && <p className="hint">{T.nickWait(when)}</p>}
       <button className="ok" disabled={locked || busy}>{T.nickSave}</button>
       {me.nick && !locked && <button type="button" className="ghost" onClick={() => save('')} disabled={busy}>{T.nickClear}</button>}
+      {me.uid && me.nick && <button type="button" className="ghost" onClick={() => goUser(me.uid)}>{T.myMsgs} →</button>}
       <button type="button" className="ghost" onClick={close}>{T.cancel}</button>
     </form>
   </div>;
@@ -186,7 +215,7 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
   </>;
 }
 
-function Chat({ plate, go, toast, subs, saveSubs, nick, openNick }) {
+function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
   const [msgs, setMsgs] = useState([]);
   const [followers, setFollowers] = useState(null);
   const [hasOlder, setHasOlder] = useState(false);
@@ -289,7 +318,7 @@ function Chat({ plate, go, toast, subs, saveSubs, nick, openNick }) {
         return <div key={m.id} className={'msg' + (me ? ' me' : '') + (m.kind === 'emoji' ? ' emo' : '') + (fresh.has(m.id) ? ' fresh' : '')}>
           {m.kind === 'emoji' ? <Emoji k={m.text} cls /> : m.kind === 'audio' ? <audio controls preload="none" src={m.media} /> : <p>{m.text}</p>}
           <div className="meta">
-            <span>{(me ? (m.nick ? m.nick + ' (' + T.you + ')' : T.you) : (m.nick || T.anon)) + ' · ' + fmtTime(m.t)}</span>
+            <span>{m.uid ? <button className="who" onClick={() => goUser(m.uid)}>{m.nick}{me ? ' (' + T.you + ')' : ''}</button> : (me ? T.you : T.anon)}{' · ' + fmtTime(m.t)}</span>
             {!me && <button className={armed === m.id ? 'on' : ''} onClick={() => report(m.id)}>{armed === m.id ? T.sure : T.report}</button>}
             {admin && <button onClick={() => del(m.id)}>{T.del}</button>}
           </div>
