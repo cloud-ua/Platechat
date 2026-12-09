@@ -218,3 +218,4 @@ form.find{position:relative}
 .plate input::placeholder{letter-spacing:.02em}
 .plate .cbtn span{flex:none;width:auto;padding:0;overflow:visible;letter-spacing:0;font:30px/1 system-ui,sans-serif;text-transform:none}
 .plate input::placeholder{text-transform:none}
+.find .plate input::placeholder{font-size:clamp(20px,6vw,30px)}
