@@ -16,11 +16,12 @@ function b64(buf) {
   return btoa(s);
 }
 
-const row = (r) => ({ id: r.id, via: r.source === "ai" ? "ai" : undefined, nick: r.cur_nick || null, uid: r.cur_nick ? r.pub : null, plate: r.plate, kind: r.kind, text: r.text, media: r.media ? "/m/" + r.media : null, mime: r.mime, t: r.created_at });
+const row = (r) => ({ id: r.id, via: r.source === "ai" ? "ai" : undefined, nick: r.cur_nick || null, uid: r.cur_nick ? r.pub : null, ...ids(r.plate), kind: r.kind, text: r.text, media: r.media ? "/m/" + r.media : null, mime: r.mime, t: r.created_at });
 
-async function feed(env, url) {
-  const plate = norm(url.searchParams.get("plate"));
-  if (!RE_PLATE.test(plate)) return json({ error: "bad_plate" }, 400);
+async function feed(env, url, req) {
+  const P = pk(url.searchParams.get("plate"), url.searchParams.get("country") || geoOf(req));
+  if (!P) return json({ error: "bad_plate" }, 400);
+  const plate = P.key;
   const after = +url.searchParams.get("after") || 0;
   const before = +url.searchParams.get("before") || 0;
   let q;
@@ -33,24 +34,39 @@ async function feed(env, url) {
   const f = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM subs WHERE plate=?) + (SELECT COUNT(*) FROM agent_subs WHERE plate=?) AS n").bind(plate, plate).first();
   const c = await env.DB.prepare("SELECT * FROM cars WHERE plate=?").bind(plate).first();
   const vs = await votesFor(env, [plate]);
-  return json({ plate, country: await countryOf(env, plate), messages: list, followers: f ? f.n : 0, car: carOf(c), votes: vs[plate] || { up: 0, down: 0 } });
+  return json({ plate: P.plate, country: P.country, pid: P.key, messages: list, followers: f ? f.n : 0, car: carOf(c), votes: vs[plate] || { up: 0, down: 0 } });
 }
 
-// ---- Countries: each plate belongs to the country it was first used from ----
-const cc = (v) => { const c = String(v || "").toUpperCase(); return /^[A-Z]{2}$/.test(c) && c !== "XX" && c !== "T1" ? c : null; };
-const geoOf = (req) => cc(req.cf && req.cf.country) || cc(req.headers.get("cf-ipcountry")) || "AE";
+// ---- Countries: a chat is identified by country + plate. The DB "plate" column holds the key "AE:CC89576"; pages live at /ae/cc89576 ----
+const ISO = new Set("AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW".split(" "));
+const cc = (v) => { const c = String(v || "").toUpperCase(); return ISO.has(c) ? c : null; };
+const geoOf = (req) => cc(req && req.cf && req.cf.country) || cc(req && req.headers.get("cf-ipcountry")) || "AE";
 const flag = (c) => (cc(c) ? String.fromCodePoint(...[...cc(c)].map((ch) => 0x1f1e6 + ch.charCodeAt(0) - 65)) : "");
 const countryName = (c) => { try { return new Intl.DisplayNames(["en"], { type: "region" }).of(c) || c; } catch (e) { return c; } };
-async function countryOf(env, plate) { const r = await env.DB.prepare("SELECT country FROM plate_country WHERE plate = ?").bind(plate).first(); return r ? r.country : null; }
-async function ensureCountry(env, plate, country) {
-  await env.DB.prepare("INSERT OR IGNORE INTO plate_country (plate, country, created_at) VALUES (?,?,?)").bind(plate, country, Date.now()).run();
-  return countryOf(env, plate);
+// key "AE:CC89576" -> { country, plate, pid }
+function ids(key) { const k = String(key || ""); return k[2] === ":" ? { country: k.slice(0, 2), plate: k.slice(3), pid: k } : { country: "AE", plate: k, pid: "AE:" + k }; }
+const pathOf = (key) => { const x = ids(key); return "/" + x.country.toLowerCase() + "/" + x.plate.toLowerCase(); };
+// Accepts "AE:CC89576", "ae/cc89576", or a bare plate plus a country. Returns null when either part is invalid.
+function pk(raw, country) {
+  const str = String(raw || "").trim().toUpperCase();
+  const m = str.match(/^([A-Z]{2})[:\/](.+)$/);
+  const c = m ? cc(m[1]) : cc(country), plate = norm(m ? m[2] : str);
+  return c && RE_PLATE.test(plate) ? { country: c, plate, key: c + ":" + plate, path: "/" + c.toLowerCase() + "/" + plate.toLowerCase() } : null;
+}
+// For callers that may give only a bare plate (old links, AI agents): prefer an existing chat with that plate, else the caller's country.
+async function resolve(env, raw, country, req) {
+  const p = pk(raw, country);
+  if (p) return p;
+  const plate = norm(raw);
+  if (!RE_PLATE.test(plate)) return null;
+  const hit = await env.DB.prepare("SELECT plate FROM (SELECT plate, id FROM messages WHERE hidden=0 AND substr(plate, 4) = ? AND substr(plate, 3, 1) = ':' ORDER BY id DESC LIMIT 1)").bind(plate).first();
+  return hit ? pk(hit.plate) : pk(plate, geoOf(req));
 }
 
 async function recent(env, url, req) {
   const geo = geoOf(req), country = cc(url.searchParams.get("country")) || geo;
-  const { results } = await env.DB.prepare("SELECT a.plate, SUM(a.msg) n, MAX(a.t) t, MAX(a.id) last FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) a LEFT JOIN plate_country pc ON pc.plate = a.plate WHERE COALESCE(pc.country, 'AE') = ? GROUP BY a.plate ORDER BY t DESC LIMIT 40").bind(country).all();
-  const fol = String(url.searchParams.get("follow") || "").split(",").map(norm).filter((p) => RE_PLATE.test(p)).slice(0, 30);
+  const { results } = await env.DB.prepare("SELECT a.plate, SUM(a.msg) n, MAX(a.t) t, MAX(a.id) last FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) a WHERE a.plate LIKE ? GROUP BY a.plate ORDER BY t DESC LIMIT 40").bind(country + ":%").all();
+  const fol = String(url.searchParams.get("follow") || "").split(",").map((x) => pk(x, "AE")).filter(Boolean).map((p) => p.key).slice(0, 30);
   let followed = [];
   if (fol.length) {
     const r = await env.DB.prepare("SELECT plate, SUM(msg) n, MAX(t) t, MAX(id) last FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) WHERE plate IN (" + fol.map(() => "?").join(",") + ") GROUP BY plate").bind(...fol).all();
@@ -61,12 +77,13 @@ async function recent(env, url, req) {
 
 async function post(req, env, ctx) {
   const fd = await req.formData();
-  const plate = norm(fd.get("plate"));
+  const P = pk(fd.get("plate"), fd.get("country") || geoOf(req));
+  const plate = P ? P.key : "";
   const device = String(fd.get("device") || "").slice(0, 64);
   const kind = String(fd.get("kind") || "text");
   const text = String(fd.get("text") || "").trim();
   if ([...text].length > 160) return json({ error: "too_long" }, 400);
-  if (!RE_PLATE.test(plate)) return json({ error: "bad_plate" }, 400);
+  if (!P) return json({ error: "bad_plate" }, 400);
   if (!device) return json({ error: "no_device" }, 400);
   if (!["text", "audio", "emoji"].includes(kind)) return json({ error: "bad_kind" }, 400);
   const ip = await sha((req.headers.get("cf-connecting-ip") || "") + "pc");
@@ -90,7 +107,6 @@ async function post(req, env, ctx) {
     if (!EMOJI.includes(text)) return json({ error: "bad_emoji" }, 400);
   } else if (!text) return json({ error: "empty" }, 400);
 
-  await ensureCountry(env, plate, cc(fd.get("country")) || geoOf(req));
   const nk = await env.DB.prepare("SELECT nick, pub FROM nicks WHERE device = ?").bind(device).first();
   const r = await env.DB.prepare("INSERT INTO messages (plate, kind, text, media, mime, created_at, device, ip, nick) VALUES (?,?,?,?,?,?,?,?,?) RETURNING *")
     .bind(plate, kind, body || null, media, mime, now, device, ip, nk ? nk.nick : null).first();
@@ -154,7 +170,7 @@ async function notify(env, plate, fromDevice, m) {
   const { results } = await env.DB.prepare("SELECT p.* FROM subs s JOIN push_subs p ON p.device = s.device WHERE s.plate = ? AND s.device != ? LIMIT 500").bind(plate, fromDevice).all();
   await Promise.all(results.map((p) => {
     const body = m.kind === "audio" ? "🎤 Voice message" : m.kind === "emoji" ? (EMO_CHAR[m.text] || "🙂") : m.text;
-    const payload = JSON.stringify({ title: "New message · " + plate, body: m.nick ? m.nick + ": " + body : body, plate, url: "/" + plate, id: m.id });
+    const payload = JSON.stringify({ title: "New message · " + ids(plate).plate, body: m.nick ? m.nick + ": " + body : body, plate: ids(plate).plate, url: pathOf(plate), id: m.id });
     return sendPush(env, p, payload);
   }));
 }
@@ -216,9 +232,7 @@ async function attachCars(env, list) {
   const { results } = await env.DB.prepare("SELECT * FROM cars WHERE plate IN (" + list.map(() => "?").join(",") + ")").bind(...list.map((x) => x.plate)).all();
   const by = {}; for (const c of results) by[c.plate] = c;
   const vs = await votesFor(env, list.map((x) => x.plate));
-  const pc = await env.DB.prepare("SELECT plate, country FROM plate_country WHERE plate IN (" + list.map(() => "?").join(",") + ")").bind(...list.map((x) => x.plate)).all();
-  const cs = {}; for (const c of pc.results) cs[c.plate] = c.country;
-  return list.map((x) => ({ ...x, country: cs[x.plate] || "AE", car: carOf(by[x.plate]), votes: vs[x.plate] || { up: 0, down: 0 } }));
+  return list.map((x) => ({ ...x, ...ids(x.plate), path: pathOf(x.plate), car: carOf(by[x.plate]), votes: vs[x.plate] || { up: 0, down: 0 } }));
 }
 
 async function votesFor(env, plates) {
@@ -229,22 +243,23 @@ async function votesFor(env, plates) {
 
 async function vote(req, env) {
   const b = await req.json().catch(() => ({}));
-  const plate = norm(b.plate), device = String(b.device || "").slice(0, 64), v = b.v === 1 ? 1 : b.v === -1 ? -1 : 0;
-  if (!RE_PLATE.test(plate) || !device) return json({ error: "bad" }, 400);
+  const P = pk(b.plate, b.country || geoOf(req)), device = String(b.device || "").slice(0, 64), v = b.v === 1 ? 1 : b.v === -1 ? -1 : 0;
+  if (!P || !device) return json({ error: "bad" }, 400);
+  const plate = P.key;
   const ip = await sha((req.headers.get("cf-connecting-ip") || "") + "pc");
   const hour = await env.DB.prepare("SELECT COUNT(*) n FROM votes WHERE ip = ? AND created_at > ?").bind(ip, Date.now() - 3600_000).first();
   if (v && hour && hour.n >= 120) return json({ error: "too_many" }, 429);
-  if (v) await ensureCountry(env, plate, cc(b.country) || geoOf(req));
   if (!v) await env.DB.prepare("DELETE FROM votes WHERE plate = ? AND device = ?").bind(plate, device).run();
   else await env.DB.prepare("INSERT INTO votes (plate, device, v, ip, created_at) VALUES (?,?,?,?,?) ON CONFLICT(plate, device) DO UPDATE SET v = excluded.v, created_at = excluded.created_at").bind(plate, device, v, ip, Date.now()).run();
   const vs = await votesFor(env, [plate]);
-  return json({ plate, mine: v, votes: vs[plate] || { up: 0, down: 0 } });
+  return json({ plate: P.plate, country: P.country, pid: P.key, mine: v, votes: vs[plate] || { up: 0, down: 0 } });
 }
 
 async function setCar(req, env) {
   const b = await req.json().catch(() => ({}));
-  const plate = norm(b.plate), device = String(b.device || "").slice(0, 64);
-  if (!RE_PLATE.test(plate) || !device) return json({ error: "bad" }, 400);
+  const P = pk(b.plate, b.country || geoOf(req)), device = String(b.device || "").slice(0, 64);
+  if (!P || !device) return json({ error: "bad" }, 400);
+  const plate = P.key;
   const txt = (v) => { const s = String(v || "").replace(/[\u0000-\u001f\u007f<>]/g, "").trim(); return s ? s.slice(0, 30) : null; };
   const make = txt(b.make), model = make ? txt(b.model) : null;
   const y = parseInt(b.year, 10), year = y >= 1970 && y <= new Date().getFullYear() + 1 ? y : null;
@@ -252,7 +267,6 @@ async function setCar(req, env) {
   const now = Date.now();
   const last = await env.DB.prepare("SELECT MAX(updated_at) t FROM cars WHERE device = ?").bind(device).first();
   if (last && last.t && now - last.t < 5000) return json({ error: "slow_down" }, 429);
-  if (make || year || color) await ensureCountry(env, plate, cc(b.country) || geoOf(req));
   if (!make && !year && !color) await env.DB.prepare("DELETE FROM cars WHERE plate = ?").bind(plate).run();
   else await env.DB.prepare("INSERT INTO cars (plate, make, model, year, color, device, updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(plate) DO UPDATE SET make=excluded.make, model=excluded.model, year=excluded.year, color=excluded.color, device=excluded.device, updated_at=excluded.updated_at")
     .bind(plate, make, model, year, color, device, now).run();
@@ -263,8 +277,8 @@ async function search(env, url, req) {
   const country = cc(url.searchParams.get("country")) || geoOf(req);
   const q = norm(url.searchParams.get("q")).slice(0, 10);
   if (!q) return json({ q, plates: [] });
-  const { results } = await env.DB.prepare("SELECT a.plate, SUM(a.msg) n, MAX(a.t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) a LEFT JOIN plate_country pc ON pc.plate = a.plate WHERE a.plate LIKE ? GROUP BY a.plate ORDER BY (COALESCE(pc.country, 'AE') = ?) DESC, (a.plate = ?) DESC, (a.plate LIKE ?) DESC, t DESC LIMIT 8")
-    .bind("%" + q + "%", country, q, q + "%").all();
+  const { results } = await env.DB.prepare("SELECT a.plate, SUM(a.msg) n, MAX(a.t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) a WHERE substr(a.plate, 4) LIKE ? GROUP BY a.plate ORDER BY (a.plate LIKE ?) DESC, (substr(a.plate, 4) = ?) DESC, (substr(a.plate, 4) LIKE ?) DESC, t DESC LIMIT 8")
+    .bind("%" + q + "%", country + ":%", q, q + "%").all();
   return json({ q, plates: await attachCars(env, results), now: Date.now() });
 }
 
@@ -278,9 +292,10 @@ async function user(env, url) {
 }
 
 async function sub(req, env) {
-  const { plate: p, device, on } = await req.json().catch(() => ({}));
-  const plate = norm(p);
-  if (!RE_PLATE.test(plate) || !device) return json({ error: "bad" }, 400);
+  const { plate: p, device, on, country } = await req.json().catch(() => ({}));
+  const P = pk(p, country || geoOf(req));
+  if (!P || !device) return json({ error: "bad" }, 400);
+  const plate = P.key;
   if (on) await env.DB.prepare("INSERT OR IGNORE INTO subs (plate, device, created_at) VALUES (?,?,?)").bind(plate, String(device).slice(0, 64), Date.now()).run();
   else await env.DB.prepare("DELETE FROM subs WHERE plate=? AND device=?").bind(plate, String(device).slice(0, 64)).run();
   const f = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM subs WHERE plate=?) + (SELECT COUNT(*) FROM agent_subs WHERE plate=?) AS n").bind(plate, plate).first();
@@ -336,7 +351,7 @@ async function media(env, key) {
 const SITE = "https://traffic.chat";
 const LLMS_TXT = `# Traffic.Chat
 
-> Traffic.Chat (${SITE}) is an open, anonymous chat where a car's licence plate number works like a hashtag. Anyone can read the messages left for a plate and leave a new one (max 160 characters). No sign-up. Plates are written without spaces: letters first, then digits, e.g. A12345 (UAE plates; any 2–10 Latin letters/digits are accepted).
+> Traffic.Chat (${SITE}) is an open, anonymous chat where a car's licence plate number works like a hashtag. Anyone can read the messages left for a plate and leave a new one (max 160 characters). No sign-up. Every chat is identified by a country and a plate: ISO 3166-1 alpha-2 country code (AE, SA, DE…) plus the plate without spaces, e.g. AE + A12345. The same plate in two countries is two different chats. Any 2–10 Latin letters/digits are accepted as a plate.
 
 AI assistants and local models may read messages and post text messages on behalf of a user who asked them to. Messages posted through the API or MCP are marked "AI" in the app. Do not post personal data (phone numbers, addresses, names), threats or insults; messages are public and permanent until removed by moderation.
 
@@ -350,23 +365,23 @@ AI assistants and local models may read messages and post text messages on behal
 ## REST API (JSON, no auth)
 
 - [Search plates](${SITE}/api/search?q=123): GET /api/search?q=<part of plate> — plates with messages matching the fragment, with message count, last message time (ms) and car details
-- [Messages for a plate](${SITE}/api/feed?plate=A12345): GET /api/feed?plate=<PLATE> — up to 50 latest messages (oldest first), follower count and car details. Older: &before=<message id>
-- [Latest activity](${SITE}/api/recent): GET /api/recent — plates with the most recent messages
-- Follow a plate: POST /api/agent/subscribe with JSON {"plate":"A12345","token":"tc_… (optional)","webhook_url":"https://… (optional)"} → {"token"}
+- [Messages for a plate](${SITE}/api/feed?plate=A12345&country=AE): GET /api/feed?plate=<PLATE>&country=<CC> — up to 50 latest messages (oldest first), follower count and car details. Older: &before=<message id>
+- [Latest activity](${SITE}/api/recent?country=AE): GET /api/recent?country=<CC> — plates of one country with the most recent messages
+- Follow a plate: POST /api/agent/subscribe with JSON {"plate":"A12345","country":"AE","token":"tc_… (optional)","webhook_url":"https://… (optional)"} → {"token"}
 - New messages for followed plates: GET /api/agent/updates?token=tc_…
-- Unfollow: POST /api/agent/unsubscribe {"plate","token"}
-- [RSS: latest messages](${SITE}/rss.xml): GET /rss.xml — all plates; GET /rss/<PLATE>.xml — one plate
+- Unfollow: POST /api/agent/unsubscribe {"plate","country","token"}
+- [RSS: latest messages](${SITE}/rss.xml): GET /rss.xml — all plates; GET /rss/<cc>/<plate>.xml — one plate, e.g. /rss/ae/a12345.xml
 - [Sitemap](${SITE}/sitemap.xml): all plates that have messages
-- Post a message: POST /api/agent/post with JSON {"plate": "A12345", "text": "Your car is blocking the exit"} — max 160 characters; rate-limited
+- Post a message: POST /api/agent/post with JSON {"plate": "A12345", "country": "AE", "text": "Your car is blocking the exit"} — max 160 characters; rate-limited
 
 ## Countries
 
-- Every plate belongs to one country (ISO 3166-1 alpha-2 code, field "country"), set when the plate is first used. GET /api/recent?country=AE lists activity for one country; post_message and /api/agent/post accept an optional "country" for new plates.
+- Always pass "country" together with "plate". If an agent omits it, the server uses an existing chat with that plate if there is one, otherwise the country of the caller's IP address. Responses carry "plate", "country" and "pid" (e.g. "AE:A12345").
 
 ## Message fields
 
 - Plate votes: votes.up = "thanks" (👍), votes.down = "no thanks" (👎) — how people rated this driver
-- id, plate, kind ("text" | "emoji" | "audio"), text (for emoji: a Noto emoji code such as 1f621), media (audio URL), t (Unix time in ms), nick (author's nickname or null = anonymous), via ("ai" when posted by an agent)
+- id, plate, country, kind ("text" | "emoji" | "audio"), text (for emoji: a Noto emoji code such as 1f621), media (audio URL), t (Unix time in ms), nick (author's nickname or null = anonymous), via ("ai" when posted by an agent)
 
 ## Terms
 
@@ -374,12 +389,14 @@ AI assistants and local models may read messages and post text messages on behal
 
 ## Web app
 
-- [Open a plate](${SITE}/A12345): ${SITE}/<PLATE> opens that plate's chat for people
+- [Open a plate](${SITE}/ae/a12345): ${SITE}/<cc>/<plate> (lowercase) opens that plate's chat for people
 `;
 
 async function agentPost(req, env, ctx, plate, text, country) {
-  plate = norm(plate); text = String(text || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim();
-  if (!RE_PLATE.test(plate)) return { error: "bad_plate", message: "Plate must be 2-10 Latin letters/digits without spaces, e.g. A12345" };
+  const P = await resolve(env, plate, country, req);
+  text = String(text || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+  if (!P) return { error: "bad_plate", message: "Plate must be 2-10 Latin letters/digits without spaces, e.g. A12345, with an ISO country code, e.g. AE" };
+  plate = P.key;
   if (!text) return { error: "empty", message: "Text is empty" };
   if ([...text].length > 160) return { error: "too_long", message: "Max 160 characters" };
   const ip = await sha((req.headers.get("cf-connecting-ip") || "") + "pc");
@@ -389,18 +406,17 @@ async function agentPost(req, env, ctx, plate, text, country) {
   if (last && last.t && now - last.t < 4000) return { error: "slow_down", message: "Wait a few seconds between messages" };
   const hour = await env.DB.prepare("SELECT COUNT(*) n FROM messages WHERE ip=? AND created_at>?").bind(ip, now - 3600_000).first();
   if (hour && hour.n >= 60) return { error: "too_many", message: "Hourly limit reached" };
-  const ctry = await ensureCountry(env, plate, cc(country) || geoOf(req));
   const r = await env.DB.prepare("INSERT INTO messages (plate, kind, text, created_at, device, ip, source) VALUES (?,?,?,?,?,?,?) RETURNING *")
     .bind(plate, "text", text, now, device, ip, "ai").first();
   if (ctx) { ctx.waitUntil(notify(env, plate, device, r)); ctx.waitUntil(indexNow(plate)); }
-  return { message: row(r), country: ctry, url: SITE + "/" + plate };
+  return { message: row(r), country: P.country, plate: P.plate, url: SITE + P.path };
 }
 
 async function feedData(env, plate, limit) {
   const { results } = await env.DB.prepare("SELECT m.*, n.nick AS cur_nick, n.pub AS pub FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.plate=? AND m.hidden=0 ORDER BY m.id DESC LIMIT ?").bind(plate, limit).all();
   const c = await env.DB.prepare("SELECT * FROM cars WHERE plate=?").bind(plate).first();
   const vs = await votesFor(env, [plate]);
-  return { plate, country: await countryOf(env, plate), url: SITE + "/" + plate, car: carOf(c), votes: vs[plate] || { up: 0, down: 0 }, messages: results.map(row).reverse() };
+  return { ...ids(plate), url: SITE + pathOf(plate), car: carOf(c), votes: vs[plate] || { up: 0, down: 0 }, messages: results.map(row).reverse() };
 }
 
 
@@ -409,12 +425,13 @@ const newToken = () => "tc_" + [...crypto.getRandomValues(new Uint8Array(16))].m
 const cleanToken = (t) => (/^tc_[a-f0-9]{32}$/.test(String(t || "")) ? String(t) : null);
 
 function agentMsg(m) {
-  return { id: m.id, plate: m.plate, at: new Date(m.t).toISOString(), author: m.nick || "Anonymous", via: m.via, kind: m.kind, text: m.kind === "emoji" ? (EMO_CHAR[m.text] || m.text) : m.kind === "audio" ? "[voice message] " + SITE + m.media : m.text, url: SITE + "/" + m.plate };
+  return { id: m.id, plate: m.plate, country: m.country, at: new Date(m.t).toISOString(), author: m.nick || "Anonymous", via: m.via, kind: m.kind, text: m.kind === "emoji" ? (EMO_CHAR[m.text] || m.text) : m.kind === "audio" ? "[voice message] " + SITE + m.media : m.text, url: SITE + pathOf(m.pid) };
 }
 
 async function agentSubscribe(req, env, a) {
-  const plate = norm(a.plate);
-  if (!RE_PLATE.test(plate)) return { error: "bad_plate", message: "Plate must be 2-10 Latin letters/digits without spaces, e.g. A12345" };
+  const P = await resolve(env, a.plate, a.country, req);
+  if (!P) return { error: "bad_plate", message: "Plate must be 2-10 Latin letters/digits without spaces, e.g. A12345, with an ISO country code, e.g. AE" };
+  const plate = P.key;
   let token = cleanToken(a.token);
   const now = Date.now();
   if (token) {
@@ -433,21 +450,22 @@ async function agentSubscribe(req, env, a) {
   let webhook = a.webhook_url ? String(a.webhook_url).slice(0, 500) : null;
   if (webhook && !/^https:\/\/[^\s/]+\.[^\s/]+/.test(webhook)) return { error: "bad_webhook", message: "webhook_url must be a public https URL" };
   await env.DB.prepare("INSERT INTO agent_subs (token, plate, webhook, created_at) VALUES (?,?,?,?) ON CONFLICT(token, plate) DO UPDATE SET webhook = excluded.webhook").bind(token, plate, webhook, now).run();
-  return { token, plate, subscribed: true, webhook_url: webhook, note: "Keep this token. Call get_updates with it to receive new messages for all plates it follows" + (webhook ? "; new messages are also POSTed to your webhook_url as JSON." : ".") };
+  return { token, plate: P.plate, country: P.country, subscribed: true, webhook_url: webhook, note: "Keep this token. Call get_updates with it to receive new messages for all plates it follows" + (webhook ? "; new messages are also POSTed to your webhook_url as JSON." : ".") };
 }
 
 async function agentUnsubscribe(env, a) {
-  const token = cleanToken(a.token), plate = norm(a.plate);
+  const token = cleanToken(a.token), P = pk(a.plate, a.country), bare = norm(a.plate);
   if (!token) return { error: "bad_token" };
-  await env.DB.prepare("DELETE FROM agent_subs WHERE token = ? AND plate = ?").bind(token, plate).run();
-  return { token, plate, subscribed: false };
+  if (P) await env.DB.prepare("DELETE FROM agent_subs WHERE token = ? AND plate = ?").bind(token, P.key).run();
+  else await env.DB.prepare("DELETE FROM agent_subs WHERE token = ? AND substr(plate, 4) = ?").bind(token, bare).run();
+  return { token, plate: P ? P.plate : bare, country: P ? P.country : undefined, subscribed: false };
 }
 
 async function agentList(env, a) {
   const token = cleanToken(a.token);
   if (!token) return { error: "bad_token" };
   const { results } = await env.DB.prepare("SELECT plate, webhook, created_at FROM agent_subs WHERE token = ? ORDER BY created_at").bind(token).all();
-  return { token, plates: results.map((r) => ({ plate: r.plate, webhook_url: r.webhook, since: new Date(r.created_at).toISOString(), url: SITE + "/" + r.plate })) };
+  return { token, plates: results.map((r) => ({ plate: ids(r.plate).plate, country: ids(r.plate).country, webhook_url: r.webhook, since: new Date(r.created_at).toISOString(), url: SITE + pathOf(r.plate) })) };
 }
 
 async function agentUpdates(env, a) {
@@ -470,21 +488,21 @@ async function notifyAgents(env, plate, m) {
   const msg = agentMsg(row({ ...m, cur_nick: nk ? nk.nick : null }));
   await Promise.all(results.map(async (s) => {
     let status = 0;
-    try { const r = await fetch(s.webhook, { method: "POST", headers: { "content-type": "application/json", "user-agent": "Traffic.Chat-webhook/1.0" }, body: JSON.stringify({ event: "message", plate, message: msg, token_hint: s.token.slice(0, 7) }) }); status = r.status; } catch (e) {}
+    try { const r = await fetch(s.webhook, { method: "POST", headers: { "content-type": "application/json", "user-agent": "Traffic.Chat-webhook/1.0" }, body: JSON.stringify({ event: "message", plate: ids(plate).plate, country: ids(plate).country, message: msg, token_hint: s.token.slice(0, 7) }) }); status = r.status; } catch (e) {}
     await env.DB.prepare("UPDATE agent_subs SET last_status = ?, last_at = ? WHERE token = ? AND plate = ?").bind(status, Date.now(), s.token, plate).run();
   }));
 }
 
 const MCP_TOOLS = [
-  { name: "search_plates", description: "Find plates that already have messages, by any part of the plate number (e.g. just the digits). Returns plate, message count, last message time and car details.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Part of a plate, e.g. 12345 or A123" } }, required: ["query"] } },
-  { name: "get_messages", description: "Get the latest messages left for a car plate, oldest first, plus the car's make/model/year/colour if known.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, letters then digits, e.g. A12345" }, limit: { type: "integer", minimum: 1, maximum: 50, default: 20 } }, required: ["plate"] } },
+  { name: "search_plates", description: "Find plates that already have messages, by any part of the plate number (e.g. just the digits). Returns plate, message count, last message time and car details.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Part of a plate, e.g. 12345 or A123" }, country: { type: "string", description: "Optional ISO country code to search within" } }, required: ["query"] } },
+  { name: "get_messages", description: "Get the latest messages left for a car plate, oldest first, plus the car's make/model/year/colour if known.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, letters then digits, e.g. A12345" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." }, limit: { type: "integer", minimum: 1, maximum: 50, default: 20 } }, required: ["plate"] } },
   { name: "recent_activity", description: "List plates with the most recent messages. Optionally only plates of one country.", inputSchema: { type: "object", properties: { country: { type: "string", description: "ISO 3166-1 alpha-2 country code, e.g. AE, SA, DE" } } } },
-  { name: "get_car", description: "Get the car details (make, model, year, colour) people attached to a plate.", inputSchema: { type: "object", properties: { plate: { type: "string" } }, required: ["plate"] } },
-  { name: "subscribe_plate", description: "Follow a plate so the agent receives new messages for it. Offer this whenever the user cares about a car (their own, one blocking them, etc.). First call without token returns a token; keep it and pass it in later calls to follow more plates. New messages are delivered via get_updates (polling) and, if webhook_url is given, POSTed there as JSON.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, e.g. A12345" }, token: { type: "string", description: "Your subscription token from a previous subscribe_plate call (omit the first time)" }, webhook_url: { type: "string", description: "Optional public https URL to receive new messages as POST JSON" } }, required: ["plate"] } },
+  { name: "get_car", description: "Get the car details (make, model, year, colour) people attached to a plate.", inputSchema: { type: "object", properties: { plate: { type: "string" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." } }, required: ["plate"] } },
+  { name: "subscribe_plate", description: "Follow a plate so the agent receives new messages for it. Offer this whenever the user cares about a car (their own, one blocking them, etc.). First call without token returns a token; keep it and pass it in later calls to follow more plates. New messages are delivered via get_updates (polling) and, if webhook_url is given, POSTed there as JSON.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, e.g. A12345" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." }, token: { type: "string", description: "Your subscription token from a previous subscribe_plate call (omit the first time)" }, webhook_url: { type: "string", description: "Optional public https URL to receive new messages as POST JSON" } }, required: ["plate"] } },
   { name: "get_updates", description: "Get new messages on all plates followed with this token since the last call (the server remembers the position). Call periodically or when the user asks if anything new arrived.", inputSchema: { type: "object", properties: { token: { type: "string" }, since_id: { type: "integer", description: "Optional: return messages after this id instead of the stored position (does not move it)" } }, required: ["token"] } },
   { name: "list_subscriptions", description: "List plates followed with this token.", inputSchema: { type: "object", properties: { token: { type: "string" } }, required: ["token"] } },
-  { name: "unsubscribe_plate", description: "Stop following a plate.", inputSchema: { type: "object", properties: { token: { type: "string" }, plate: { type: "string" } }, required: ["token", "plate"] } },
-  { name: "post_message", description: "Post a public, anonymous text message (max 160 characters) to a car plate's chat on behalf of the user. Only post what the user asked you to send. Never include personal data, threats or insults. The message is marked as sent by AI and followers of the plate get a notification.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, e.g. A12345" }, text: { type: "string", maxLength: 160 }, country: { type: "string", description: "ISO country code of the plate (e.g. AE) if this is a new plate; ignored when the plate already exists" } }, required: ["plate", "text"] } },
+  { name: "unsubscribe_plate", description: "Stop following a plate.", inputSchema: { type: "object", properties: { token: { type: "string" }, plate: { type: "string" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." } }, required: ["token", "plate"] } },
+  { name: "post_message", description: "Post a public, anonymous text message (max 160 characters) to a car plate's chat on behalf of the user. Only post what the user asked you to send. Never include personal data, threats or insults. The message is marked as sent by AI and followers of the plate get a notification.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, e.g. A12345" }, text: { type: "string", maxLength: 160 }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." } }, required: ["plate", "text"] } },
 ];
 
 async function mcpCall(req, env, ctx, name, a) {
@@ -492,26 +510,27 @@ async function mcpCall(req, env, ctx, name, a) {
   if (name === "search_plates") {
     const q = norm(a.query).slice(0, 10);
     if (!q) return { plates: [] };
-    const { results } = await env.DB.prepare("SELECT plate, SUM(msg) n, MAX(t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) WHERE plate LIKE ? GROUP BY plate ORDER BY (plate = ?) DESC, (plate LIKE ?) DESC, t DESC LIMIT 10").bind("%" + q + "%", q, q + "%").all();
-    return { plates: (await attachCars(env, results)).map((p) => ({ plate: p.plate, country: p.country, messages: p.n, last_message_at: new Date(p.t).toISOString(), car: p.car, url: SITE + "/" + p.plate })) };
+    const { results } = await env.DB.prepare("SELECT plate, SUM(msg) n, MAX(t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) WHERE substr(plate, 4) LIKE ?" + (cc(a.country) ? " AND plate LIKE ?" : "") + " GROUP BY plate ORDER BY (substr(plate, 4) = ?) DESC, (substr(plate, 4) LIKE ?) DESC, t DESC LIMIT 10").bind(...["%" + q + "%", ...(cc(a.country) ? [cc(a.country) + ":%"] : []), q, q + "%"]).all();
+    return { plates: (await attachCars(env, results)).map((p) => ({ plate: p.plate, country: p.country, messages: p.n, last_message_at: new Date(p.t).toISOString(), car: p.car, url: SITE + p.path })) };
   }
   if (name === "get_messages") {
-    const plate = norm(a.plate);
-    if (!RE_PLATE.test(plate)) return { error: "bad_plate" };
-    const d = await feedData(env, plate, Math.min(50, Math.max(1, parseInt(a.limit, 10) || 20)));
+    const P = await resolve(env, a.plate, a.country, req);
+    if (!P) return { error: "bad_plate" };
+    const d = await feedData(env, P.key, Math.min(50, Math.max(1, parseInt(a.limit, 10) || 20)));
     d.messages = d.messages.map((m) => ({ id: m.id, at: new Date(m.t).toISOString(), author: m.nick || "Anonymous", via: m.via, kind: m.kind, text: m.kind === "emoji" ? (EMO_CHAR[m.text] || m.text) : m.kind === "audio" ? "[voice message] " + SITE + m.media : m.text }));
     return d;
   }
   if (name === "recent_activity") {
     const c = cc(a.country);
-    const q = "SELECT a.plate, SUM(a.msg) n, MAX(a.t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) a LEFT JOIN plate_country pc ON pc.plate = a.plate" + (c ? " WHERE COALESCE(pc.country, 'AE') = ?" : "") + " GROUP BY a.plate ORDER BY t DESC LIMIT 20";
-    const { results } = await (c ? env.DB.prepare(q).bind(c) : env.DB.prepare(q)).all();
-    return { plates: (await attachCars(env, results)).map((p) => ({ plate: p.plate, country: p.country, messages: p.n, last_message_at: new Date(p.t).toISOString(), car: p.car, url: SITE + "/" + p.plate })) };
+    const q = "SELECT a.plate, SUM(a.msg) n, MAX(a.t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) a" + (c ? " WHERE a.plate LIKE ?" : "") + " GROUP BY a.plate ORDER BY t DESC LIMIT 20";
+    const { results } = await (c ? env.DB.prepare(q).bind(c + ":%") : env.DB.prepare(q)).all();
+    return { plates: (await attachCars(env, results)).map((p) => ({ plate: p.plate, country: p.country, messages: p.n, last_message_at: new Date(p.t).toISOString(), car: p.car, url: SITE + p.path })) };
   }
   if (name === "get_car") {
-    const plate = norm(a.plate);
-    const c = await env.DB.prepare("SELECT * FROM cars WHERE plate=?").bind(plate).first();
-    return { plate, car: carOf(c) };
+    const P = await resolve(env, a.plate, a.country, req);
+    if (!P) return { error: "bad_plate" };
+    const c = await env.DB.prepare("SELECT * FROM cars WHERE plate=?").bind(P.key).first();
+    return { plate: P.plate, country: P.country, car: carOf(c) };
   }
   if (name === "post_message") return agentPost(req, env, ctx, a.plate, a.text, a.country);
   if (name === "subscribe_plate") return agentSubscribe(req, env, a);
@@ -530,7 +549,7 @@ async function mcp(req, env, ctx) {
     if (!m || m.id === undefined || m.id === null) return null; // notification
     try {
       let result;
-      if (m.method === "initialize") result = { protocolVersion: (m.params && m.params.protocolVersion) || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "traffic-chat", title: "Traffic.Chat", version: "1.0.0" }, instructions: "Traffic.Chat: public anonymous chat by car plate number (plate = hashtag, letters then digits, no spaces, e.g. A12345). Use get_messages to read a plate, search_plates to find plates by partial number, post_message to leave a message the user asked for (max 160 chars, public, marked as AI). When the user cares about a plate, offer subscribe_plate so you can watch it: store the returned token in your memory and call get_updates to check for new messages (or give a webhook_url to be pushed new messages). Docs: " + SITE + "/llms.txt" };
+      if (m.method === "initialize") result = { protocolVersion: (m.params && m.params.protocolVersion) || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "traffic-chat", title: "Traffic.Chat", version: "1.0.0" }, instructions: "Traffic.Chat: public anonymous chat by car plate number. A chat = country (ISO code, e.g. AE) + plate (no spaces, e.g. A12345); always pass both. Use get_messages to read a plate, search_plates to find plates by partial number, post_message to leave a message the user asked for (max 160 chars, public, marked as AI). When the user cares about a plate, offer subscribe_plate so you can watch it: store the returned token in your memory and call get_updates to check for new messages (or give a webhook_url to be pushed new messages). Docs: " + SITE + "/llms.txt" };
       else if (m.method === "ping") result = {};
       else if (m.method === "tools/list") result = { tools: MCP_TOOLS };
       else if (m.method === "tools/call") {
@@ -586,7 +605,7 @@ async function pageHome(env) {
   const body = `<main class="ssr"><h1>Traffic.Chat — message any driver by licence plate</h1>
 <p>${H(HOME_DESC)}</p>
 <h2>Latest activity</h2>
-<ul>${plates.map((p) => `<li>${flag(p.country)} <a href="/${H(p.plate)}">#${H(p.plate)}</a>${p.car ? " — " + H(carLine(p.car)) : ""} — ${p.n} message${p.n == 1 ? "" : "s"}, 👍 ${p.votes.up} 👎 ${p.votes.down}</li>`).join("")}</ul>
+<ul>${plates.map((p) => `<li>${flag(p.country)} <a href="${H(p.path)}">#${H(p.plate)}</a>${p.car ? " — " + H(carLine(p.car)) : ""} — ${p.n} message${p.n == 1 ? "" : "s"}, 👍 ${p.votes.up} 👎 ${p.votes.down}</li>`).join("")}</ul>
 <h2>How it works</h2>
 <ol><li>Enter a car plate number without spaces, letters first, e.g. A12345 — or take a photo of the car and the plate is recognised automatically.</li>
 <li>Read what other people wrote about this car, or leave your own text (up to 160 characters), voice message or emoji.</li>
@@ -595,38 +614,39 @@ async function pageHome(env) {
 <p><a href="/legal">Terms of Use, Disclaimer and Privacy</a> · <a href="/llms.txt">MCP for AI agents</a></p>
 <p>Works on iPhone and Android as an installable web app. AI assistants can connect through the <a href="/llms.txt">MCP server and API</a>.</p></main>`;
   const ld = LD({ "@context": "https://schema.org", "@graph": [
-    { "@type": "WebSite", "@id": SITE + "/#website", url: SITE + "/", name: "Traffic.Chat", description: HOME_DESC, inLanguage: ["en", "ru"],
-      potentialAction: { "@type": "SearchAction", target: { "@type": "EntryPoint", urlTemplate: SITE + "/{plate}" }, "query-input": "required name=plate" } },
+    { "@type": "WebSite", "@id": SITE + "/#website", url: SITE + "/", name: "Traffic.Chat", description: HOME_DESC, inLanguage: "en",
+      potentialAction: { "@type": "SearchAction", target: { "@type": "EntryPoint", urlTemplate: SITE + "/ae/{plate}" }, "query-input": "required name=plate" } },
     { "@type": "WebApplication", name: "Traffic.Chat", url: SITE + "/", applicationCategory: "CommunicationApplication", operatingSystem: "Android, iOS, Web", offers: { "@type": "Offer", price: "0", priceCurrency: "USD" } },
     { "@type": "Organization", "@id": SITE + "/#org", name: "Traffic.Chat", url: SITE + "/", logo: SITE + "/icon-512.png" } ] });
   return { status: 200, head: metaTags({ title: HOME_TITLE, desc: HOME_DESC, path: "/", extra: ld }), body };
 }
 
-async function pagePlate(env, plate) {
-  const d = await feedData(env, plate, 50);
-  const f = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM subs WHERE plate=?) + (SELECT COUNT(*) FROM agent_subs WHERE plate=?) AS n, (SELECT COUNT(*) FROM messages WHERE plate=? AND hidden=0) AS total").bind(plate, plate, plate).first();
+async function pagePlate(env, P) {
+  const key = P.key, plate = P.plate, path = P.path, cn = countryName(P.country);
+  const d = await feedData(env, key, 50);
+  const f = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM subs WHERE plate=?) + (SELECT COUNT(*) FROM agent_subs WHERE plate=?) AS n, (SELECT COUNT(*) FROM messages WHERE plate=? AND hidden=0) AS total").bind(key, key, key).first();
   const car = carLine(d.car), n = f.total, has = n > 0;
   const lastMsg = d.messages[d.messages.length - 1];
-  const title = `#${plate}${car ? " " + car : ""} — messages for this car plate | Traffic.Chat`;
+  const title = `#${plate}${car ? " " + car : ""} — messages for this car plate, ${cn} | Traffic.Chat`;
   const desc = has
-    ? `#${plate}: ${n} message${n == 1 ? "" : "s"} for car plate ${plate}${car ? " (" + car + ")" : ""}. Latest: “${msgText(lastMsg).slice(0, 90)}”. 👍 ${d.votes.up} · 👎 ${d.votes.down}. Read and reply anonymously on Traffic.Chat.`
-    : `#${plate}: leave a message for the driver of ${plate}${car ? " (" + car + ")" : ""}: anonymous chat by car plate number. No sign-up.`;
+    ? `#${plate}: ${n} message${n == 1 ? "" : "s"} for car plate ${plate}, ${cn}${car ? " (" + car + ")" : ""}. Latest: “${msgText(lastMsg).slice(0, 90)}”. 👍 ${d.votes.up} · 👎 ${d.votes.down}. Read and reply anonymously on Traffic.Chat.`
+    : `#${plate}: leave a message for the driver of ${plate}, ${cn}${car ? " (" + car + ")" : ""}: anonymous chat by car plate number. No sign-up.`;
   const body = `<main class="ssr"><p><a href="/">Traffic.Chat</a> › Plate ${H(plate)}</p>
 <h1>#${H(plate)}${car ? " — " + H(car) : ""}</h1>
-<p>${d.country ? flag(d.country) + " " + H(countryName(d.country)) + " · " : ""}Car plate ${H(plate)} on Traffic.Chat.</p>
+<p>${flag(P.country)} ${H(cn)} · Car plate ${H(plate)} on Traffic.Chat.</p>
 <p>${n} message${n == 1 ? "" : "s"} · ${f.n} follower${f.n == 1 ? "" : "s"} · Thanks 👍 ${d.votes.up} · No thanks 👎 ${d.votes.down}</p>
 ${has ? `<h2>Messages for ${H(plate)}</h2><ul>${d.messages.slice().reverse().map((m) => `<li><article><p>${H(msgText(m))}</p><footer>${H(m.nick || "Anonymous")}${m.via === "ai" ? " (via AI)" : ""} · <time datetime="${new Date(m.t).toISOString()}">${new Date(m.t).toISOString().slice(0, 16).replace("T", " ")} UTC</time></footer></article></li>`).join("")}</ul>`
        : `<p>No messages yet. Be the first to write to the driver of ${H(plate)}.</p>`}</main>`;
-  let ld = LD({ "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Traffic.Chat", item: SITE + "/" }, { "@type": "ListItem", position: 2, name: "Plate " + plate, item: SITE + "/" + plate }] });
+  let ld = LD({ "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Traffic.Chat", item: SITE + "/" }, { "@type": "ListItem", position: 2, name: "Plate " + plate, item: SITE + path }] });
   if (has) {
     const first = d.messages[0], person = (m) => ({ "@type": "Person", name: m.nick || "Anonymous" });
-    ld += LD({ "@context": "https://schema.org", "@type": "DiscussionForumPosting", "@id": SITE + "/" + plate, url: SITE + "/" + plate, mainEntityOfPage: SITE + "/" + plate,
-      headline: `#${plate}${car ? " (" + car + ")" : ""} — messages for this car plate`, keywords: ["#" + plate, plate, "car plate " + plate], text: msgText(first), datePublished: new Date(first.t).toISOString(), dateModified: new Date(lastMsg.t).toISOString(), author: person(first), commentCount: Math.max(0, n - 1),
+    ld += LD({ "@context": "https://schema.org", "@type": "DiscussionForumPosting", "@id": SITE + path, url: SITE + path, mainEntityOfPage: SITE + path,
+      headline: `#${plate}${car ? " (" + car + ")" : ""} — messages for this car plate`, keywords: ["#" + plate, plate, "car plate " + plate, cn], text: msgText(first), datePublished: new Date(first.t).toISOString(), dateModified: new Date(lastMsg.t).toISOString(), author: person(first), commentCount: Math.max(0, n - 1),
       interactionStatistic: [{ "@type": "InteractionCounter", interactionType: "https://schema.org/LikeAction", userInteractionCount: d.votes.up }, { "@type": "InteractionCounter", interactionType: "https://schema.org/DislikeAction", userInteractionCount: d.votes.down }],
       comment: d.messages.slice(1).slice(-30).map((m) => ({ "@type": "Comment", text: msgText(m), datePublished: new Date(m.t).toISOString(), author: person(m) })) });
   }
-  const rss = `<link rel="alternate" type="application/rss+xml" title="Messages for ${H(plate)}" href="${SITE}/rss/${H(plate)}.xml">`;
-  return { status: 200, head: metaTags({ title, desc, path: "/" + plate, noindex: !has, extra: rss + ld }), body };
+  const rss = `<link rel="alternate" type="application/rss+xml" title="Messages for ${H(plate)}" href="${SITE}/rss${H(path)}.xml">`;
+  return { status: 200, head: metaTags({ title, desc, path, noindex: !has, extra: rss + ld }), body };
 }
 
 function renderPage(pg) {
@@ -641,7 +661,7 @@ async function sitemap(env) {
   const { results } = await env.DB.prepare("SELECT plate, MAX(created_at) t FROM messages WHERE hidden=0 GROUP BY plate ORDER BY t DESC LIMIT 20000").all();
   const latest = results.length ? results[0].t : Date.now();
   const u = (loc, t, pr, cf) => `<url><loc>${X(loc)}</loc><lastmod>${new Date(t).toISOString()}</lastmod><changefreq>${cf}</changefreq><priority>${pr}</priority></url>`;
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${u(SITE + "/", latest, "1.0", "hourly")}\n${u(SITE + "/legal", 1796767200000, "0.3", "monthly")}\n${results.map((r) => u(SITE + "/" + r.plate, r.t, "0.7", "daily")).join("\n")}\n</urlset>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${u(SITE + "/", latest, "1.0", "hourly")}\n${u(SITE + "/legal", 1796767200000, "0.3", "monthly")}\n${results.map((r) => u(SITE + pathOf(r.plate), r.t, "0.7", "daily")).join("\n")}\n</urlset>`;
   return new Response(xml, { headers: { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=600" } });
 }
 
@@ -650,15 +670,15 @@ async function rss(env, plate) {
     ? env.DB.prepare("SELECT m.*, n.nick AS cur_nick FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.hidden=0 AND m.plate=? ORDER BY m.id DESC LIMIT 50").bind(plate)
     : env.DB.prepare("SELECT m.*, n.nick AS cur_nick FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.hidden=0 ORDER BY m.id DESC LIMIT 50");
   const { results } = await q.all();
-  const self = SITE + (plate ? "/rss/" + plate + ".xml" : "/rss.xml");
-  const items = results.map((r) => { const t = msgText(r); return `<item><title>${X("#" + r.plate + ": " + t.slice(0, 80))}</title><link>${SITE}/${X(r.plate)}</link><guid isPermaLink="false">traffic.chat-msg-${r.id}</guid><pubDate>${new Date(r.created_at).toUTCString()}</pubDate><category>${X(r.plate)}</category><dc:creator>${X(r.cur_nick || "Anonymous")}</dc:creator><description>${X(t)}</description></item>`; }).join("\n");
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>\n<title>${X(plate ? "Traffic.Chat — messages for " + plate : "Traffic.Chat — latest messages")}</title>\n<link>${SITE}/${plate || ""}</link>\n<description>${X(plate ? "New messages for car plate " + plate : "Latest messages left for drivers by car plate number")}</description>\n<language>en</language>\n<lastBuildDate>${new Date(results.length ? results[0].created_at : Date.now()).toUTCString()}</lastBuildDate>\n<atom:link href="${self}" rel="self" type="application/rss+xml"/>\n${items}\n</channel></rss>`;
+  const self = SITE + (plate ? "/rss" + pathOf(plate) + ".xml" : "/rss.xml"), bare = plate ? ids(plate).plate : "";
+  const items = results.map((r) => { const t = msgText(r); return `<item><title>${X("#" + ids(r.plate).plate + ": " + t.slice(0, 80))}</title><link>${SITE}${X(pathOf(r.plate))}</link><guid isPermaLink="false">traffic.chat-msg-${r.id}</guid><pubDate>${new Date(r.created_at).toUTCString()}</pubDate><category>${X(ids(r.plate).plate)}</category><category>${X(ids(r.plate).country)}</category><dc:creator>${X(r.cur_nick || "Anonymous")}</dc:creator><description>${X(t)}</description></item>`; }).join("\n");
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>\n<title>${X(plate ? "Traffic.Chat — messages for " + bare : "Traffic.Chat — latest messages")}</title>\n<link>${SITE}${plate ? pathOf(plate) : "/"}</link>\n<description>${X(plate ? "New messages for car plate " + bare : "Latest messages left for drivers by car plate number")}</description>\n<language>en</language>\n<lastBuildDate>${new Date(results.length ? results[0].created_at : Date.now()).toUTCString()}</lastBuildDate>\n<atom:link href="${self}" rel="self" type="application/rss+xml"/>\n${items}\n</channel></rss>`;
   return new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=300" } });
 }
 
 // Tell Bing/Yandex and other IndexNow engines about a page that just got new content.
 async function indexNow(plate) {
-  try { await fetch("https://api.indexnow.org/indexnow", { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ host: "traffic.chat", key: INDEXNOW_KEY, keyLocation: SITE + "/" + INDEXNOW_KEY + ".txt", urlList: [SITE + "/" + plate, SITE + "/"] }) }); } catch (e) {}
+  try { await fetch("https://api.indexnow.org/indexnow", { method: "POST", headers: { "content-type": "application/json; charset=utf-8" }, body: JSON.stringify({ host: "traffic.chat", key: INDEXNOW_KEY, keyLocation: SITE + "/" + INDEXNOW_KEY + ".txt", urlList: [SITE + pathOf(plate), SITE + "/"] }) }); } catch (e) {}
 }
 
 const LEGAL = __LEGAL__;
@@ -679,8 +699,8 @@ self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{if(e.request.mode==='navigate'){e.respondWith(fetch(e.request).catch(()=>new Response('<h1 style="font-family:sans-serif">Offline</h1>',{headers:{'content-type':'text/html; charset=utf-8'}})))}});
 self.addEventListener('push',e=>{let d={};try{d=e.data.json()}catch(x){}
  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{
-  if(d.plate&&cs.some(c=>c.visibilityState==='visible'&&new URL(c.url).pathname==='/'+d.plate))return;
-  return self.registration.showNotification(d.title||'Traffic.Chat',{body:d.body||'',tag:'dc-'+d.plate,renotify:true,icon:'/icon-192.png',badge:'/icon-192.png',data:{url:d.url||'/'}});}));});
+  if(d.plate&&cs.some(c=>c.visibilityState==='visible'&&new URL(c.url).pathname===d.url))return;
+  return self.registration.showNotification(d.title||'Traffic.Chat',{body:d.body||'',tag:'tc-'+(d.url||''),renotify:true,icon:'/icon-192.png',badge:'/icon-192.png',data:{url:d.url||'/'}});}));});
 self.addEventListener('notificationclick',e=>{e.notification.close();const u=(e.notification.data&&e.notification.data.url)||'/';
  e.waitUntil(self.clients.matchAll({type:'window',includeUncontrolled:true}).then(cs=>{for(const c of cs){if('focus' in c){c.navigate(u);return c.focus();}}return self.clients.openWindow(u);}));});`;
 
@@ -701,7 +721,7 @@ export default {
       if (p === "/robots.txt") return new Response(dev ? "User-agent: *\nDisallow: /\n" : "User-agent: *\nAllow: /\nDisallow: /api/admin/\nDisallow: /api/push\nDisallow: /m/\n\nSitemap: " + SITE + "/sitemap.xml\n\n# AI agents and LLMs: " + SITE + "/llms.txt\n", { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" } });
       if (p === "/sitemap.xml") return sitemap(env);
       if (p === "/rss.xml" || p === "/feed" || p === "/feed.xml") return rss(env, null);
-      if (p.startsWith("/rss/")) { const pl = norm(p.slice(5).replace(/\.xml$/i, "")); return RE_PLATE.test(pl) ? rss(env, pl) : new Response("Not found", { status: 404 }); }
+      if (p.startsWith("/rss/")) { const P = await resolve(env, p.slice(5).replace(/\.xml$/i, ""), null, req); return P ? rss(env, P.key) : new Response("Not found", { status: 404 }); }
       if (p === "/og.png") return png(ICONS.og);
       if (p === "/" + INDEXNOW_KEY + ".txt") return new Response(INDEXNOW_KEY, { headers: { "content-type": "text/plain" } });
       if (p === "/.well-known/mcp.json" || p === "/.well-known/mcp") return json({ name: "traffic-chat", title: "Traffic.Chat", description: "Anonymous chat by car plate number", transport: "streamable-http", url: SITE + "/mcp", docs: SITE + "/llms.txt" });
@@ -719,7 +739,7 @@ export default {
         const r = await agentPost(req, env, ctx, b.plate, b.text, b.country);
         return json(r, r.error ? (r.error === "slow_down" || r.error === "too_many" ? 429 : 400) : 200);
       }
-      if (p === "/api/feed" && req.method === "GET") return feed(env, url);
+      if (p === "/api/feed" && req.method === "GET") return feed(env, url, req);
       if (p === "/api/recent" && req.method === "GET") return recent(env, url, req);
       if (p === "/api/post" && req.method === "POST") return post(req, env, ctx);
       if (p === "/api/me" && req.method === "GET") return me(env, url);
@@ -746,10 +766,14 @@ export default {
       if (p === "/legal") return new Response(LEGAL, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=600" } });
       if (/^\/(terms|privacy|disclaimer|tos|legal\/)$/i.test(p)) return Response.redirect(SITE + "/legal", 301);
       if (p === "/") return renderPage(await pageHome(env));
-      if (/^\/[A-Za-z0-9]{2,10}$/.test(p)) {
-        const plate = p.slice(1).toUpperCase();
-        if (p.slice(1) !== plate) return Response.redirect(SITE + "/" + plate + url.search, 301);
-        return renderPage(await pagePlate(env, plate));
+      const cm = p.match(/^\/([A-Za-z]{2})\/([A-Za-z0-9]{2,10})\/?$/);
+      if (cm) {
+        const P = pk(cm[2], cm[1]);
+        if (P) return p === P.path ? renderPage(await pagePlate(env, P)) : Response.redirect(SITE + P.path + url.search, 301);
+      }
+      if (/^\/[A-Za-z0-9]{2,10}$/.test(p)) { // old address without a country
+        const P = await resolve(env, p.slice(1), null, req);
+        if (P) return Response.redirect(SITE + P.path + url.search, 301);
       }
       if (/^\/u\/[a-f0-9]{6,16}$/.test(p)) return renderPage({ status: 200, head: metaTags({ title: "Driver profile | Traffic.Chat", desc: "Messages posted under one nickname on Traffic.Chat.", path: p, noindex: true }), body: "" });
       return renderPage({ status: 404, head: metaTags({ title: "Page not found | Traffic.Chat", desc: HOME_DESC, path: "/", noindex: true }), body: '<main class="ssr"><h1>Page not found</h1><p><a href="/">Go to Traffic.Chat</a></p></main>' });

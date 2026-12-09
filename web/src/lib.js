@@ -32,6 +32,12 @@ export const T = {
 export const norm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 export const OKP = /^[A-Z0-9]{2,10}$/;
 export const MAXLEN = 160;
+// A chat is country + plate. pid = "AE:CC89576"; its page is /ae/cc89576.
+export const pidOf = (country, plate) => (country || 'AE') + ':' + plate;
+export const splitPid = pid => { const k = String(pid || ''); return k[2] === ':' ? { country: k.slice(0, 2), plate: k.slice(3) } : { country: 'AE', plate: k }; };
+export const pathOfPid = pid => { const x = splitPid(pid); return '/' + x.country.toLowerCase() + '/' + x.plate.toLowerCase(); };
+// Data saved before countries existed is keyed by the bare plate: those plates were all UAE.
+export const migrateKeys = o => { const out = {}; for (const k of Object.keys(o || {})) out[k[2] === ':' ? k : 'AE:' + k] = o[k]; return out; };
 
 export const EMO = [['1f621', '😡'], ['1f92c', '🤬'], ['1f644', '🙄'], ['1f44e', '👎'], ['1f60a', '😊'], ['1f970', '🥰'], ['1f44d', '👍'], ['1f44f', '👏'], ['2764_fe0f', '❤️'], ['1f602', '😂'], ['1f622', '😢'], ['1f631', '😱'], ['1f64f', '🙏'], ['1f91d', '🤝'], ['1f60e', '😎'], ['1f525', '🔥'], ['1f697', '🚗'], ['1f6a8', '🚨']];
 export const emoSrc = k => 'https://fonts.gstatic.com/s/e/notoemoji/latest/' + k + '/512.webp';
@@ -131,10 +137,10 @@ export async function testPush() {
 }
 
 // Plate votes: one per device per plate, stored locally to show which one I picked.
-export const myVotes = ls.get('pc_votes', {});
+export const myVotes = migrateKeys(ls.get('pc_votes', {}));
 export async function sendVote(plate, v) {
   const cur = myVotes[plate] || 0, next = cur === v ? 0 : v;
-  const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plate, device, v: next, country: pref.country }) }).then(r => r.json()).catch(() => null);
+  const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plate, device, v: next }) }).then(r => r.json()).catch(() => null);
   if (!r || !r.votes) return null;
   if (next) myVotes[plate] = next; else delete myVotes[plate];
   ls.set('pc_votes', myVotes);
