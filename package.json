@@ -1,5 +1,5 @@
 {
-  "name": "platechat",
+  "name": "traffic-chat",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,5 +8,10 @@
   },
   "license": "MIT",
   "description": "Anonymous chat by car plate number",
-  "homepage": "https://traffic.chat"
+  "homepage": "https://traffic.chat",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cloud-ua/Traffic.Chat.git"
+  },
+  "bugs": "https://github.com/cloud-ua/Traffic.Chat/issues"
 }
