@@ -51,7 +51,7 @@ Local development: `wrangler dev` after `node build.mjs`.
 
 ## API for agents
 
-See https://traffic.chat/llms.txt. MCP client config:
+See https://traffic.chat/llms.txt and [docs/AI_AGENT_INTEGRATION.md](docs/AI_AGENT_INTEGRATION.md) (tools, limits, connectivity checks). MCP client config:
 
 ```json
 {"mcpServers": {"traffic-chat": {"type": "http", "url": "https://traffic.chat/mcp"}}}
