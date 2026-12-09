@@ -191,7 +191,7 @@ function NickSheet({ me, setMe, close, toast, goUser }) {
 function PushHint({ subbed, toast, onFollow }) {
   const [, re] = useState(0);
   const [busy, setBusy] = useState(false);
-  if (!subbed) return <span className="hintf">🔔 <button className="hlink" onClick={onFollow}>{T.subHint}</button></span>;
+  if (!subbed) return <span className="hintf">🔔 <button className="hlink plain" onClick={onFollow}>{T.subHint}</button></span>;
   const st = pushState();
   const test = async () => {
     setBusy(true); const r = await testPush(); setBusy(false); re(x => x + 1);
@@ -201,7 +201,7 @@ function PushHint({ subbed, toast, onFollow }) {
   if (st === 'unsupported') return <span className="hintf warn">⚠️ {T.hintNoPush}</span>;
   if (st === 'denied') return <span className="hintf warn">⚠️ {T.hintDenied}</span>;
   if (st === 'default') return <span className="hintf warn">🔔 <button className="hlink" onClick={test} disabled={busy}>{T.hintAsk}</button></span>;
-  return <span className="hintf on">🔔 {T.subHintOn} · <button className="hlink" onClick={test} disabled={busy}>{T.pushTest}</button></span>;
+  return <span className="hintf on">🔔 {T.subHintOn}</span>;
 }
 
 function InstallSheet({ close }) {
