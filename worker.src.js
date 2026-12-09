@@ -561,7 +561,7 @@ async function pageHome(env) {
   const body = `<main class="ssr"><h1>Traffic.Chat — message any driver by licence plate</h1>
 <p>${H(HOME_DESC)}</p>
 <h2>Latest activity</h2>
-<ul>${plates.map((p) => `<li><a href="/${H(p.plate)}">${H(p.plate)}</a>${p.car ? " — " + H(carLine(p.car)) : ""} — ${p.n} message${p.n == 1 ? "" : "s"}, 👍 ${p.votes.up} 👎 ${p.votes.down}</li>`).join("")}</ul>
+<ul>${plates.map((p) => `<li><a href="/${H(p.plate)}">#${H(p.plate)}</a>${p.car ? " — " + H(carLine(p.car)) : ""} — ${p.n} message${p.n == 1 ? "" : "s"}, 👍 ${p.votes.up} 👎 ${p.votes.down}</li>`).join("")}</ul>
 <h2>How it works</h2>
 <ol><li>Enter a car plate number without spaces, letters first, e.g. A12345 — or take a photo of the car and the plate is recognised automatically.</li>
 <li>Read what other people wrote about this car, or leave your own text (up to 160 characters), voice message or emoji.</li>
@@ -582,12 +582,13 @@ async function pagePlate(env, plate) {
   const f = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM subs WHERE plate=?) + (SELECT COUNT(*) FROM agent_subs WHERE plate=?) AS n, (SELECT COUNT(*) FROM messages WHERE plate=? AND hidden=0) AS total").bind(plate, plate, plate).first();
   const car = carLine(d.car), n = f.total, has = n > 0;
   const lastMsg = d.messages[d.messages.length - 1];
-  const title = `${plate}${car ? " " + car : ""} — messages for this car plate | Traffic.Chat`;
+  const title = `#${plate}${car ? " " + car : ""} — messages for this car plate | Traffic.Chat`;
   const desc = has
-    ? `${n} message${n == 1 ? "" : "s"} for car plate ${plate}${car ? " (" + car + ")" : ""}. Latest: “${msgText(lastMsg).slice(0, 90)}”. 👍 ${d.votes.up} · 👎 ${d.votes.down}. Read and reply anonymously on Traffic.Chat.`
-    : `Leave a message for the driver of ${plate}${car ? " (" + car + ")" : ""}: anonymous chat by car plate number. No sign-up.`;
+    ? `#${plate}: ${n} message${n == 1 ? "" : "s"} for car plate ${plate}${car ? " (" + car + ")" : ""}. Latest: “${msgText(lastMsg).slice(0, 90)}”. 👍 ${d.votes.up} · 👎 ${d.votes.down}. Read and reply anonymously on Traffic.Chat.`
+    : `#${plate}: leave a message for the driver of ${plate}${car ? " (" + car + ")" : ""}: anonymous chat by car plate number. No sign-up.`;
   const body = `<main class="ssr"><p><a href="/">Traffic.Chat</a> › Plate ${H(plate)}</p>
-<h1>Car plate ${H(plate)}${car ? " — " + H(car) : ""}</h1>
+<h1>#${H(plate)}${car ? " — " + H(car) : ""}</h1>
+<p>Car plate ${H(plate)} on Traffic.Chat.</p>
 <p>${n} message${n == 1 ? "" : "s"} · ${f.n} follower${f.n == 1 ? "" : "s"} · Thanks 👍 ${d.votes.up} · No thanks 👎 ${d.votes.down}</p>
 ${has ? `<h2>Messages for ${H(plate)}</h2><ul>${d.messages.slice().reverse().map((m) => `<li><article><p>${H(msgText(m))}</p><footer>${H(m.nick || "Anonymous")}${m.via === "ai" ? " (via AI)" : ""} · <time datetime="${new Date(m.t).toISOString()}">${new Date(m.t).toISOString().slice(0, 16).replace("T", " ")} UTC</time></footer></article></li>`).join("")}</ul>`
        : `<p>No messages yet. Be the first to write to the driver of ${H(plate)}.</p>`}</main>`;
@@ -595,7 +596,7 @@ ${has ? `<h2>Messages for ${H(plate)}</h2><ul>${d.messages.slice().reverse().map
   if (has) {
     const first = d.messages[0], person = (m) => ({ "@type": "Person", name: m.nick || "Anonymous" });
     ld += LD({ "@context": "https://schema.org", "@type": "DiscussionForumPosting", "@id": SITE + "/" + plate, url: SITE + "/" + plate, mainEntityOfPage: SITE + "/" + plate,
-      headline: `Messages for car plate ${plate}${car ? " (" + car + ")" : ""}`, text: msgText(first), datePublished: new Date(first.t).toISOString(), dateModified: new Date(lastMsg.t).toISOString(), author: person(first), commentCount: Math.max(0, n - 1),
+      headline: `#${plate}${car ? " (" + car + ")" : ""} — messages for this car plate`, keywords: ["#" + plate, plate, "car plate " + plate], text: msgText(first), datePublished: new Date(first.t).toISOString(), dateModified: new Date(lastMsg.t).toISOString(), author: person(first), commentCount: Math.max(0, n - 1),
       interactionStatistic: [{ "@type": "InteractionCounter", interactionType: "https://schema.org/LikeAction", userInteractionCount: d.votes.up }, { "@type": "InteractionCounter", interactionType: "https://schema.org/DislikeAction", userInteractionCount: d.votes.down }],
       comment: d.messages.slice(1).slice(-30).map((m) => ({ "@type": "Comment", text: msgText(m), datePublished: new Date(m.t).toISOString(), author: person(m) })) });
   }
@@ -625,7 +626,7 @@ async function rss(env, plate) {
     : env.DB.prepare("SELECT m.*, n.nick AS cur_nick FROM messages m LEFT JOIN nicks n ON n.device = m.device WHERE m.hidden=0 ORDER BY m.id DESC LIMIT 50");
   const { results } = await q.all();
   const self = SITE + (plate ? "/rss/" + plate + ".xml" : "/rss.xml");
-  const items = results.map((r) => { const t = msgText(r); return `<item><title>${X(r.plate + ": " + t.slice(0, 80))}</title><link>${SITE}/${X(r.plate)}</link><guid isPermaLink="false">traffic.chat-msg-${r.id}</guid><pubDate>${new Date(r.created_at).toUTCString()}</pubDate><category>${X(r.plate)}</category><dc:creator>${X(r.cur_nick || "Anonymous")}</dc:creator><description>${X(t)}</description></item>`; }).join("\n");
+  const items = results.map((r) => { const t = msgText(r); return `<item><title>${X("#" + r.plate + ": " + t.slice(0, 80))}</title><link>${SITE}/${X(r.plate)}</link><guid isPermaLink="false">traffic.chat-msg-${r.id}</guid><pubDate>${new Date(r.created_at).toUTCString()}</pubDate><category>${X(r.plate)}</category><dc:creator>${X(r.cur_nick || "Anonymous")}</dc:creator><description>${X(t)}</description></item>`; }).join("\n");
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>\n<title>${X(plate ? "Traffic.Chat — messages for " + plate : "Traffic.Chat — latest messages")}</title>\n<link>${SITE}/${plate || ""}</link>\n<description>${X(plate ? "New messages for car plate " + plate : "Latest messages left for drivers by car plate number")}</description>\n<language>en</language>\n<lastBuildDate>${new Date(results.length ? results[0].created_at : Date.now()).toUTCString()}</lastBuildDate>\n<atom:link href="${self}" rel="self" type="application/rss+xml"/>\n${items}\n</channel></rss>`;
   return new Response(xml, { headers: { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, max-age=300" } });
 }

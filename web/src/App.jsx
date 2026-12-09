@@ -12,6 +12,7 @@ const Ico = {
   mic: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>,
   send: <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12 2-12 2z" /></svg>,
   dl: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>,
+  share: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></svg>,
   smile: <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="12" r="9" /><path d="M8.5 14.5c1 1.4 2.2 2 3.5 2s2.5-.6 3.5-2" /><circle cx="9" cy="10" r=".6" fill="currentColor" /><circle cx="15" cy="10" r=".6" fill="currentColor" /></svg>,
 };
 
@@ -70,7 +71,7 @@ export default function App() {
     return () => { clearInterval(iv); clearInterval(iv2); document.removeEventListener('visibilitychange', vis); };
   }, [loadHome]);
   useEffect(() => { if (!plate && !uid) loadHome(); }, [plate, uid, loadHome]);
-  useEffect(() => { document.title = plate ? plate + ' — messages for this car plate | Traffic.Chat' : uid ? 'Driver profile | Traffic.Chat' : 'Traffic.Chat — message any driver by licence plate'; }, [plate, uid]);
+  useEffect(() => { document.title = plate ? '#' + plate + ' — messages for this car plate | Traffic.Chat' : uid ? 'Driver profile | Traffic.Chat' : 'Traffic.Chat — message any driver by licence plate'; }, [plate, uid]);
   useEffect(() => { try { (window.dataLayer = window.dataLayer || []).push({ event: 'page_view', page_path: location.pathname, page_location: location.href, page_title: document.title }); } catch (e) {} }, [plate, uid]);
   useEffect(() => { enablePush(false); }, []);
 
@@ -414,6 +415,14 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
     if (add.length) { first.current = add[0].id; keepTop.current = main.current.scrollHeight; setMsgs(m => add.concat(m)); }
   };
 
+  const share = async () => {
+    const url = location.origin + '/' + plate;
+    const text = T.shareText(plate);
+    try {
+      if (navigator.share) { await navigator.share({ title: '#' + plate + ' | Traffic.Chat', text, url }); return; }
+    } catch (e) { if (e && e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text + ' ' + url); toast(T.copied); } catch (e) { toast(url, { ms: 8000 }); }
+  };
   const toggleSub = async () => {
     const on = !subbed;
     saveSubs(s => { if (on) s[plate] = last.current; else delete s[plate]; return s; });
@@ -451,7 +460,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
     <header className="gut"><div className="in big">
       <div className="bar">
         <button className="back" onClick={() => go(null)}>{Ico.back}{T.back}</button>
-        <span className="acts"><Install compact toast={toast} />
+        <span className="acts"><button className="inst sm" onClick={share} aria-label={T.share}>{Ico.share}</button><Install compact toast={toast} />
         <button className={'fol' + (subbed ? ' on' : '')} onClick={toggleSub}>{subbed ? T.subbed + ' ✓' : T.sub}</button></span>
       </div>
       <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}<PushHint subbed={subbed} toast={toast} /></p>
