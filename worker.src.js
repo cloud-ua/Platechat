@@ -567,6 +567,20 @@ async function agentVote(req, env, a) {
   return { plate: P.plate, country: P.country, your_vote: v === 1 ? "like" : v === -1 ? "dislike" : "none", likes: t.up, dislikes: t.down, votes: t, url: SITE + P.path };
 }
 
+// Tool title and behaviour hints: [title, readOnly, destructive, idempotent].
+// get_updates moves the server-side position, so it is not read-only. A posted message is public and its author cannot delete it, so post_message is marked destructive.
+const TOOL_META = {
+  search_plates: ["Search plates", true, false, true],
+  get_messages: ["Read messages for a plate", true, false, true],
+  recent_activity: ["Latest activity", true, false, true],
+  get_car: ["Car details for a plate", true, false, true],
+  list_subscriptions: ["List followed plates", true, false, true],
+  get_updates: ["New messages on followed plates", false, false, false],
+  subscribe_plate: ["Follow a plate", false, false, true],
+  unsubscribe_plate: ["Unfollow a plate", false, false, true],
+  rate_plate: ["Like or dislike a plate", false, false, true],
+  post_message: ["Post a public message", false, true, false],
+};
 const MCP_TOOLS = [
   { name: "search_plates", description: "Find plates that already have messages, by any part of the plate number (e.g. just the digits). Pass country to search inside one country, as the app does; without it all countries are searched. Returns plate, country, message count, last message time and car details.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Part of a plate, e.g. 12345 or A123" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code to search within, e.g. AE" } }, required: ["query"] } },
   { name: "get_messages", description: "Get the latest messages left for a car plate, oldest first, plus the car's make/model/year/colour if known.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, letters then digits, e.g. A12345" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." }, limit: { type: "integer", minimum: 1, maximum: 50, default: 20 } }, required: ["plate"] } },
@@ -627,7 +641,7 @@ async function mcp(req, env, ctx) {
       let result;
       if (m.method === "initialize") result = { protocolVersion: (m.params && m.params.protocolVersion) || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "traffic-chat", title: "Traffic.Chat", version: "1.0.0" }, instructions: "Traffic.Chat: public anonymous chat by car plate number. A chat = country (ISO code, e.g. AE) + plate (no spaces, e.g. A12345); always pass both. Use get_messages to read a plate, search_plates to find plates by partial number, post_message to leave a message the user asked for (max 160 chars, public, marked as AI). When the user cares about a plate, offer subscribe_plate so you can watch it: store the returned token in your memory and call get_updates to check for new messages (or give a webhook_url to be pushed new messages). Docs: " + SITE + "/llms.txt" };
       else if (m.method === "ping") result = {};
-      else if (m.method === "tools/list") result = { tools: MCP_TOOLS };
+      else if (m.method === "tools/list") result = { tools: MCP_TOOLS.map((t) => ({ ...t, title: TOOL_META[t.name][0], annotations: { title: TOOL_META[t.name][0], readOnlyHint: TOOL_META[t.name][1], destructiveHint: TOOL_META[t.name][2], idempotentHint: TOOL_META[t.name][3], openWorldHint: true } })) };
       else if (m.method === "tools/call") {
         const out = await mcpCall(req, env, ctx, m.params && m.params.name, m.params && m.params.arguments);
         result = { content: [{ type: "text", text: JSON.stringify(out, null, 1) }], structuredContent: out, isError: !!out.error };
