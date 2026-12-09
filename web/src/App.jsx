@@ -457,16 +457,18 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
   };
 
   return <>
-    <header className="gut"><div className="in big">
+    <header className="gut chead"><div className="in">
       <div className="bar">
-        <button className="back" onClick={() => go(null)}>{Ico.back}{T.back}</button>
+        <button className="back icon" onClick={() => go(null)} aria-label={T.back}>{Ico.back}</button>
+        <div className="plate mini"><b>#</b><span>{plate}</span></div>
         <span className="acts"><button className="inst sm" onClick={share} aria-label={T.share}>{Ico.share}</button><Install compact toast={toast} />
         <button className={'fol' + (subbed ? ' on' : '')} onClick={toggleSub}>{subbed ? T.subbed + ' ✓' : T.sub}</button></span>
       </div>
-      <p className="lead">{T.chatOf}{followers != null && ' · ' + T.followers(followers)}<PushHint subbed={subbed} toast={toast} /></p>
-      <div className="plate"><b>Plate<br />#</b><span>{plate}</span></div>
-      {votes && <Votes plate={plate} votes={votes} big onChange={setVotes} />}
-      {car !== undefined && <button className="carl" onClick={() => setCarOpen(true)}>{car ? <><CarDot car={car} />{carText(car)} <em>✎</em></> : <>🚗 {T.carAdd} <em>+</em></>}</button>}
+      <div className="cmeta">
+        {car !== undefined && <button className="carl mini" onClick={() => setCarOpen(true)}>{car ? <><CarDot car={car} />{carText(car)} <em>✎</em></> : <>🚗 {T.carAdd} <em>+</em></>}</button>}
+        {votes && <Votes plate={plate} votes={votes} onChange={setVotes} />}
+      </div>
+      <p className="lead mini">{followers != null && T.followers(followers)}<PushHint subbed={subbed} toast={toast} /></p>
     </div></header>
     <main ref={main} onScroll={onScroll}><div className="in gut list">
       {hasOlder && <button className="more" onClick={older}>{T.older}</button>}
