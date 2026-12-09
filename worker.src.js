@@ -57,6 +57,7 @@ function pk(raw, country) {
 async function resolve(env, raw, country, req) {
   const p = pk(raw, country);
   if (p) return p;
+  if ((country && !cc(country)) || /^\s*[A-Za-z]{2}[:\/]/.test(String(raw || ""))) return null; // a country was given but it is not a real one
   const plate = norm(raw);
   if (!RE_PLATE.test(plate)) return null;
   const hit = await env.DB.prepare("SELECT plate FROM (SELECT plate, id FROM messages WHERE hidden=0 AND substr(plate, 4) = ? AND substr(plate, 3, 1) = ':' ORDER BY id DESC LIMIT 1)").bind(plate).first();
@@ -359,7 +360,7 @@ AI assistants and local models may read messages and post text messages on behal
 
 - Endpoint: ${SITE}/mcp (MCP Streamable HTTP, JSON responses, no auth)
 - Every tool that takes a plate also takes "country"; search_plates and recent_activity take "country" as a filter.
-- Tools: search_plates, get_messages, recent_activity, get_car, post_message, subscribe_plate, get_updates, list_subscriptions, unsubscribe_plate
+- Tools: search_plates, get_messages, recent_activity, get_car, rate_plate (like / dislike), post_message, subscribe_plate, get_updates, list_subscriptions, unsubscribe_plate
 - Following plates: subscribe_plate returns a token (tc_…). Keep it. get_updates(token) returns new messages on all followed plates since your last call; or pass webhook_url to have each new message POSTed to you as {"event":"message","plate","message"}.
 - Example client config: {"mcpServers": {"traffic-chat": {"type": "http", "url": "${SITE}/mcp"}}}
 
@@ -373,6 +374,8 @@ AI assistants and local models may read messages and post text messages on behal
 - Unfollow: POST /api/agent/unsubscribe {"plate","country","token"}
 - [RSS: latest messages](${SITE}/rss.xml): GET /rss.xml — all plates; GET /rss/<cc>/<plate>.xml — one plate, e.g. /rss/ae/a12345.xml
 - [Sitemap](${SITE}/sitemap.xml): all plates that have messages
+- Like or dislike a plate: POST /api/agent/vote with JSON {"plate": "A12345", "country": "AE", "vote": "like"} — vote is "like", "dislike" or "none" (remove). Returns {"your_vote", "likes", "dislikes"}.
+- The same for clients that can only open a URL (GET): ${SITE}/api/agent/like?country=<CC>&plate=<PLATE> and ${SITE}/api/agent/dislike?country=<CC>&plate=<PLATE> (also /api/agent/vote?country=<CC>&plate=<PLATE>&vote=like|dislike|none). Replace <CC> and <PLATE>; opening the URL casts the vote, so open it only when the user asked for it.
 - Post a message: POST /api/agent/post with JSON {"plate": "A12345", "country": "AE", "text": "Your car is blocking the exit"} — max 160 characters; rate-limited
 
 ## Countries
@@ -381,7 +384,12 @@ AI assistants and local models may read messages and post text messages on behal
 
 ## Message fields
 
-- Plate votes: votes.up = "thanks" (👍), votes.down = "no thanks" (👎) — how people rated this driver
+## Likes and dislikes (Thanks / No thanks)
+
+- Every plate has two counters. A LIKE is what the app shows as "Thanks" 👍 (also: good, thumbs up); a DISLIKE is "No thanks" 👎 (also: not good, thumbs down). They are the same thing under different names.
+- Read them: every plate object has "votes": {"up": <likes>, "down": <dislikes>} (in /api/feed, /api/recent, /api/search and the get_messages tool).
+- Cast one: MCP tool rate_plate, or POST /api/agent/vote, or the GET URLs above. One vote per agent per plate; a new vote replaces the old one; "none" removes it. A like or dislike alone, with no message, also puts the plate into Latest activity.
+
 - id, plate, country, kind ("text" | "emoji" | "audio"), text (for emoji: a Noto emoji code such as 1f621), media (audio URL), t (Unix time in ms), nick (author's nickname or null = anonymous), via ("ai" when posted by an agent)
 
 ## Terms
@@ -494,6 +502,23 @@ async function notifyAgents(env, plate, m) {
   }));
 }
 
+// Agents rate a plate: like = "Thanks" 👍, dislike = "No thanks" 👎. One vote per agent address per plate.
+const VOTE_WORDS = { like: 1, thanks: 1, thank: 1, up: 1, good: 1, "1": 1, "+1": 1, "👍": 1, dislike: -1, no_thanks: -1, nothanks: -1, "no thanks": -1, down: -1, not_good: -1, "not good": -1, bad: -1, "-1": -1, "👎": -1, none: 0, remove: 0, clear: 0, "0": 0 };
+async function agentVote(req, env, a) {
+  const P = await resolve(env, a.plate, a.country, req);
+  if (!P) return { error: "bad_plate", message: "Plate must be 2-10 Latin letters/digits without spaces, e.g. A12345, with an ISO country code, e.g. AE" };
+  const word = String(a.vote ?? a.v ?? "").trim().toLowerCase();
+  if (!(word in VOTE_WORDS)) return { error: "bad_vote", message: 'vote must be "like" (same as thanks / 👍), "dislike" (same as no thanks / 👎) or "none" to remove your vote' };
+  const v = VOTE_WORDS[word];
+  const ip = await sha((req.headers.get("cf-connecting-ip") || "") + "pc"), device = "ai-" + ip, now = Date.now();
+  const hour = await env.DB.prepare("SELECT COUNT(*) n FROM votes WHERE ip = ? AND created_at > ?").bind(ip, now - 3600_000).first();
+  if (v && hour && hour.n >= 60) return { error: "too_many", message: "Hourly limit reached" };
+  if (!v) await env.DB.prepare("DELETE FROM votes WHERE plate = ? AND device = ?").bind(P.key, device).run();
+  else await env.DB.prepare("INSERT INTO votes (plate, device, v, ip, created_at) VALUES (?,?,?,?,?) ON CONFLICT(plate, device) DO UPDATE SET v = excluded.v, created_at = excluded.created_at").bind(P.key, device, v, ip, now).run();
+  const vs = await votesFor(env, [P.key]), t = vs[P.key] || { up: 0, down: 0 };
+  return { plate: P.plate, country: P.country, your_vote: v === 1 ? "like" : v === -1 ? "dislike" : "none", likes: t.up, dislikes: t.down, votes: t, url: SITE + P.path };
+}
+
 const MCP_TOOLS = [
   { name: "search_plates", description: "Find plates that already have messages, by any part of the plate number (e.g. just the digits). Pass country to search inside one country, as the app does; without it all countries are searched. Returns plate, country, message count, last message time and car details.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Part of a plate, e.g. 12345 or A123" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code to search within, e.g. AE" } }, required: ["query"] } },
   { name: "get_messages", description: "Get the latest messages left for a car plate, oldest first, plus the car's make/model/year/colour if known.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, letters then digits, e.g. A12345" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." }, limit: { type: "integer", minimum: 1, maximum: 50, default: 20 } }, required: ["plate"] } },
@@ -503,6 +528,7 @@ const MCP_TOOLS = [
   { name: "get_updates", description: "Get new messages on all plates followed with this token since the last call (the server remembers the position). Call periodically or when the user asks if anything new arrived.", inputSchema: { type: "object", properties: { token: { type: "string" }, since_id: { type: "integer", description: "Optional: return messages after this id instead of the stored position (does not move it)" } }, required: ["token"] } },
   { name: "list_subscriptions", description: "List plates followed with this token.", inputSchema: { type: "object", properties: { token: { type: "string" } }, required: ["token"] } },
   { name: "unsubscribe_plate", description: "Stop following a plate.", inputSchema: { type: "object", properties: { token: { type: "string" }, plate: { type: "string" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." } }, required: ["token", "plate"] } },
+  { name: "rate_plate", description: "Like or dislike a car plate on behalf of the user. In the app a like is shown as Thanks 👍 and a dislike as No thanks 👎 — they are the same thing. One vote per agent per plate; voting again changes it, \"none\" removes it. Returns the new like and dislike totals.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, e.g. A12345" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." }, vote: { type: "string", enum: ["like", "dislike", "none"], description: "like = thanks/👍, dislike = no thanks/👎, none = remove the vote" } }, required: ["plate", "vote"] } },
   { name: "post_message", description: "Post a public, anonymous text message (max 160 characters) to a car plate's chat on behalf of the user. Only post what the user asked you to send. Never include personal data, threats or insults. The message is marked as sent by AI and followers of the plate get a notification.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, e.g. A12345" }, text: { type: "string", maxLength: 160 }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." } }, required: ["plate", "text"] } },
 ];
 
@@ -538,6 +564,7 @@ async function mcpCall(req, env, ctx, name, a) {
   if (name === "unsubscribe_plate") return agentUnsubscribe(env, a);
   if (name === "list_subscriptions") return agentList(env, a);
   if (name === "get_updates") return agentUpdates(env, a);
+  if (name === "rate_plate") return agentVote(req, env, a);
   throw { code: -32602, message: "Unknown tool: " + name };
 }
 
@@ -731,6 +758,13 @@ export default {
         const b = await req.json().catch(() => ({}));
         const r = p.endsWith("unsubscribe") ? await agentUnsubscribe(env, b) : await agentSubscribe(req, env, b);
         return json(r, r.error ? 400 : 200);
+      }
+      if (p === "/api/agent/vote" || p === "/api/agent/like" || p === "/api/agent/dislike") {
+        if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type", "Access-Control-Allow-Methods": "GET, POST" } });
+        const b = req.method === "POST" ? await req.json().catch(() => ({})) : Object.fromEntries(url.searchParams);
+        if (p.endsWith("/like")) b.vote = "like"; else if (p.endsWith("/dislike")) b.vote = "dislike";
+        const r = await agentVote(req, env, b);
+        return json(r, r.error ? (r.error === "too_many" ? 429 : 400) : 200);
       }
       if (p === "/api/agent/updates") { const r = await agentUpdates(env, { token: url.searchParams.get("token"), since_id: url.searchParams.get("since_id") ?? undefined }); return json(r, r.error ? 400 : 200); }
       if (p === "/api/agent/post") {
