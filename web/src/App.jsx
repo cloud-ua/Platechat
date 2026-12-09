@@ -188,10 +188,10 @@ function NickSheet({ me, setMe, close, toast, goUser }) {
 }
 
 
-function PushHint({ subbed, toast }) {
+function PushHint({ subbed, toast, onFollow }) {
   const [, re] = useState(0);
   const [busy, setBusy] = useState(false);
-  if (!subbed) return <span className="hintf">🔔 {T.subHint}</span>;
+  if (!subbed) return <span className="hintf">🔔 <button className="hlink" onClick={onFollow}>{T.subHint}</button></span>;
   const st = pushState();
   const test = async () => {
     setBusy(true); const r = await testPush(); setBusy(false); re(x => x + 1);
@@ -468,7 +468,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
         {car !== undefined && <button className="carl mini" onClick={() => setCarOpen(true)}>{car ? <><CarDot car={car} />{carText(car)} <em>✎</em></> : <>🚗 {T.carAdd} <em>+</em></>}</button>}
         {votes && <Votes plate={plate} votes={votes} onChange={setVotes} />}
       </div>
-      <p className="lead mini">{followers != null && T.followers(followers)}<PushHint subbed={subbed} toast={toast} /></p>
+      <p className="lead mini">{followers != null && T.followers(followers)}<PushHint subbed={subbed} toast={toast} onFollow={toggleSub} /></p>
     </div></header>
     <main ref={main} onScroll={onScroll}><div className="in gut list">
       {hasOlder && <button className="more" onClick={older}>{T.older}</button>}
