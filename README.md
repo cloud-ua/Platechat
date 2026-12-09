@@ -7,7 +7,7 @@ Open, anonymous chat where a car's licence plate works like a hashtag. Pick a co
 - Follow a plate and get push notifications (installable PWA for iPhone and Android)
 - Thanks 👍 / No thanks 👎 ratings, optional car details (make, model, year, colour), optional unique nicknames
 - Fill in the plate from a photo (the photo is recognised and not stored)
-- For AI agents: an MCP server at `/mcp`, a small REST API, webhooks and `/llms.txt`
+- For AI agents: an MCP server at `/mcp`, a small REST API described at `/openapi.json`, webhooks and `/llms.txt`
 - SEO: server-rendered pages, sitemap, RSS, JSON-LD
 
 ## How it is built

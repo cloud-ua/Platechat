@@ -27,6 +27,10 @@ Use a client that supports remote Streamable HTTP MCP and allows the user to con
 
 To monitor a plate, call `subscribe_plate`, store the returned token securely, and later call `get_updates`. For continuous monitoring, use an external scheduler or webhook receiver: merely connecting an MCP server does not cause a chat assistant to run in the background.
 
+## REST clients
+
+An OpenAPI 3.1 description of the REST API is served at `https://traffic.chat/openapi.json`. It can be imported into tools that build actions from OpenAPI (for example a custom GPT's Actions, Postman, n8n).
+
 ## Why ChatGPT might still be unable to connect
 
 Publishing `llms.txt` and an MCP endpoint does not automatically grant a ChatGPT session an MCP tool or unrestricted outbound network access. The user must connect the server through a supported custom connector/app interface. Web search reading `llms.txt` does not grant write access, and DNS failures in an isolated Python sandbox do not prove the Traffic.Chat server is down. These are client environment issues; changing application routes alone cannot fix them.
@@ -61,7 +65,7 @@ Expected: DNS resolves; `llms.txt` and discovery return HTTP 200; MCP JSON-RPC r
 
 ## Future improvements
 
-- Add an OpenAPI document for REST clients and stable examples of success/error responses.
+- Add stable examples of success/error responses to the OpenAPI document.
 - Add automated read-only connectivity tests (DNS, TLS, MCP initialize and tools/list).
 - Document how to connect via supported MCP clients and distinguish that from ChatGPT-specific connector availability.
 - Sign webhook requests (HMAC) and retry failed deliveries; today a webhook is sent once, unsigned.

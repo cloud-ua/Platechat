@@ -366,6 +366,8 @@ AI assistants and local models may read messages and post text messages on behal
 
 ## REST API (JSON, no auth)
 
+- [OpenAPI 3.1 description](${SITE}/openapi.json): machine-readable list of every endpoint below with parameters and response shapes
+
 - [Search plates](${SITE}/api/search?q=123&country=AE): GET /api/search?q=<part of plate>&country=<CC> — plates of that country matching the fragment (the search never crosses countries; without country the caller's IP country is used), with message count, last message time (ms) and car details
 - [Messages for a plate](${SITE}/api/feed?plate=A12345&country=AE): GET /api/feed?plate=<PLATE>&country=<CC> — up to 50 latest messages (oldest first), follower count and car details. Older: &before=<message id>
 - [Latest activity](${SITE}/api/recent?country=AE): GET /api/recent?country=<CC> — plates of one country with the most recent messages
@@ -428,6 +430,52 @@ async function feedData(env, plate, limit) {
   return { ...ids(plate), url: SITE + pathOf(plate), car: carOf(c), votes: vs[plate] || { up: 0, down: 0 }, messages: results.map(row).reverse() };
 }
 
+
+// ---- OpenAPI 3.1 description of the public REST API (served at /openapi.json) ----
+const OPENAPI = (() => {
+  const q = (name, description, required, schema) => ({ name, in: "query", description, required: !!required, schema: schema || { type: "string" } });
+  const plateQ = q("plate", "Plate without spaces: 2-10 Latin letters/digits, e.g. A12345", true);
+  const countryQ = (req) => q("country", "ISO 3166-1 alpha-2 country code of the plate, e.g. AE", req, { type: "string", minLength: 2, maxLength: 2 });
+  const ok = (description, ref) => ({ description, content: { "application/json": { schema: ref ? { $ref: "#/components/schemas/" + ref } : { type: "object" } } } });
+  const err = { "400": { description: "Bad request", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } }, "429": { description: "Rate limit reached", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } };
+  const body = (ref) => ({ required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/" + ref } } } });
+  const PC = { plate: { type: "string", example: "A12345" }, country: { type: "string", example: "AE" } };
+  return {
+    openapi: "3.1.0",
+    info: { title: "Traffic.Chat API", version: "1.0.0", summary: "Anonymous chat by car plate number", description: "Public REST API of Traffic.Chat. A chat is identified by country + plate. No authentication. Everything posted is public. Post or vote only when the user asked for it. The same features are available as MCP tools at " + SITE + "/mcp; plain-text instructions are at " + SITE + "/llms.txt.", license: { name: "MIT" } },
+    servers: [{ url: SITE }],
+    externalDocs: { description: "Instructions for AI agents", url: SITE + "/llms.txt" },
+    tags: [{ name: "read", description: "Read-only" }, { name: "write", description: "Public writes; rate-limited" }, { name: "follow", description: "Follow plates and receive new messages" }],
+    paths: {
+      "/api/search": { get: { tags: ["read"], operationId: "searchPlates", summary: "Find plates by any part of the number", description: "Searches inside one country. Without country the caller's IP country is used.", parameters: [q("q", "Part of the plate, e.g. 123", true), countryQ(false)], responses: { "200": ok("Matching plates with message count, last activity, votes and car details") } } },
+      "/api/feed": { get: { tags: ["read"], operationId: "getMessages", summary: "Messages for a plate", description: "Up to 50 latest messages, oldest first, with follower count, votes and car details.", parameters: [plateQ, countryQ(true), q("before", "Return messages older than this message id", false, { type: "integer" })], responses: { "200": ok("Messages and plate details"), "400": err["400"] } } },
+      "/api/recent": { get: { tags: ["read"], operationId: "recentActivity", summary: "Plates with the most recent activity", parameters: [countryQ(false)], responses: { "200": ok("Plates of one country, most recent first") } } },
+      "/api/agent/post": { post: { tags: ["write"], operationId: "postMessage", summary: "Post a public text message to a plate", description: "Max 160 characters, text only. Limits: one message per 4 seconds and 60 per hour per IP address.", requestBody: body("PostRequest"), responses: { "200": ok("The saved message"), ...err } } },
+      "/api/agent/vote": {
+        post: { tags: ["write"], operationId: "ratePlate", summary: "Like or dislike a plate", description: "A like is shown in the app as Thanks, a dislike as No thanks. One vote per agent per plate; a new vote replaces the old one; none removes it. 60 per hour per IP address.", requestBody: body("VoteRequest"), responses: { "200": ok("Your vote and the counters", "VoteResult"), ...err } },
+        get: { tags: ["write"], operationId: "ratePlateByUrl", summary: "Like or dislike a plate by opening a URL", description: "For clients that can only make GET requests. Opening the URL casts the vote.", parameters: [plateQ, countryQ(true), q("vote", "like, dislike or none", true, { type: "string", enum: ["like", "dislike", "none"] })], responses: { "200": ok("Your vote and the counters", "VoteResult"), ...err } }
+      },
+      "/api/agent/like": { get: { tags: ["write"], operationId: "likePlate", summary: "Like a plate (Thanks)", parameters: [plateQ, countryQ(true)], responses: { "200": ok("Your vote and the counters", "VoteResult"), ...err } } },
+      "/api/agent/dislike": { get: { tags: ["write"], operationId: "dislikePlate", summary: "Dislike a plate (No thanks)", parameters: [plateQ, countryQ(true)], responses: { "200": ok("Your vote and the counters", "VoteResult"), ...err } } },
+      "/api/agent/subscribe": { post: { tags: ["follow"], operationId: "subscribePlate", summary: "Follow a plate", description: "Returns a token (tc_...). Keep it and pass it again to follow more plates (up to 100 per token). With webhook_url each new message is POSTed to that address once, unsigned, as a WebhookEvent.", requestBody: body("SubscribeRequest"), responses: { "200": ok("Token and subscription", "SubscribeResult"), "400": err["400"] } } },
+      "/api/agent/updates": { get: { tags: ["follow"], operationId: "getUpdates", summary: "New messages on followed plates", description: "Without since_id the server remembers the position and returns only messages not returned before.", parameters: [q("token", "Token from subscribe", true), q("since_id", "Return messages with id greater than this instead of using the remembered position", false, { type: "integer" })], responses: { "200": ok("New messages", "Updates"), "400": err["400"] } } },
+      "/api/agent/unsubscribe": { post: { tags: ["follow"], operationId: "unsubscribePlate", summary: "Stop following a plate", requestBody: body("UnsubscribeRequest"), responses: { "200": ok("Result"), "400": err["400"] } } }
+    },
+    webhooks: { message: { post: { summary: "New message on a followed plate", description: "Sent to webhook_url given at subscribe.", requestBody: body("WebhookEvent"), responses: { "200": { description: "Any 2xx response" } } } } },
+    components: { schemas: {
+      Error: { type: "object", properties: { error: { type: "string", example: "bad_plate" }, message: { type: "string" } }, required: ["error"] },
+      Message: { type: "object", properties: { id: { type: "integer" }, plate: PC.plate, country: PC.country, at: { type: "string", format: "date-time" }, author: { type: "string", example: "Anonymous" }, kind: { type: "string", enum: ["text", "audio", "emoji"] }, text: { type: "string", description: "Text, emoji, or a link to the voice recording" }, url: { type: "string", format: "uri" } } },
+      PostRequest: { type: "object", required: ["plate", "country", "text"], properties: { ...PC, text: { type: "string", maxLength: 160 } } },
+      VoteRequest: { type: "object", required: ["plate", "country", "vote"], properties: { ...PC, vote: { type: "string", enum: ["like", "dislike", "none"] } } },
+      VoteResult: { type: "object", properties: { ...PC, your_vote: { type: ["string", "null"] }, likes: { type: "integer" }, dislikes: { type: "integer" }, url: { type: "string", format: "uri" } } },
+      SubscribeRequest: { type: "object", required: ["plate", "country"], properties: { ...PC, token: { type: "string", description: "Existing token, to add a plate to it" }, webhook_url: { type: "string", format: "uri", description: "Public https address" } } },
+      SubscribeResult: { type: "object", properties: { token: { type: "string", example: "tc_..." }, ...PC, subscribed: { type: "boolean" }, webhook_url: { type: ["string", "null"] } } },
+      UnsubscribeRequest: { type: "object", required: ["plate", "token"], properties: { ...PC, token: { type: "string" } } },
+      Updates: { type: "object", properties: { token: { type: "string" }, messages: { type: "array", items: { $ref: "#/components/schemas/Message" } }, next_since_id: { type: "integer" }, more: { type: "boolean" } } },
+      WebhookEvent: { type: "object", properties: { event: { type: "string", const: "message" }, ...PC, message: { $ref: "#/components/schemas/Message" }, token_hint: { type: "string" } } }
+    } }
+  };
+})();
 
 // ---- Agent subscriptions: an agent follows plates with a token; it gets new messages by polling get_updates or by webhook ----
 const newToken = () => "tc_" + [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -752,7 +800,8 @@ export default {
       if (p.startsWith("/rss/")) { const P = await resolve(env, p.slice(5).replace(/\.xml$/i, ""), null, req); return P ? rss(env, P.key) : new Response("Not found", { status: 404 }); }
       if (p === "/og.png") return png(ICONS.og);
       if (p === "/" + INDEXNOW_KEY + ".txt") return new Response(INDEXNOW_KEY, { headers: { "content-type": "text/plain" } });
-      if (p === "/.well-known/mcp.json" || p === "/.well-known/mcp") return json({ name: "traffic-chat", title: "Traffic.Chat", description: "Anonymous chat by car plate number", transport: "streamable-http", url: SITE + "/mcp", docs: SITE + "/llms.txt" });
+      if (p === "/openapi.json" || p === "/.well-known/openapi.json") return new Response(JSON.stringify(OPENAPI, null, 1), { headers: { "content-type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "cache-control": "public, max-age=3600" } });
+      if (p === "/.well-known/mcp.json" || p === "/.well-known/mcp") return json({ name: "traffic-chat", title: "Traffic.Chat", description: "Anonymous chat by car plate number", transport: "streamable-http", url: SITE + "/mcp", docs: SITE + "/llms.txt", openapi: SITE + "/openapi.json" });
       if (p === "/api/agent/subscribe" || p === "/api/agent/unsubscribe") {
         if (req.method !== "POST") return json({ error: "use_post", docs: SITE + "/llms.txt" }, 405);
         const b = await req.json().catch(() => ({}));
