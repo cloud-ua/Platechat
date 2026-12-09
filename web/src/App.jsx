@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MAKES, OTHER, COLORS, YEARS } from './cars.js';
-import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, myVotes, sendVote, enablePush, pushState, testPush, carText, colorOf, isIOS, isSafari, standalone, onInstallChange, promptInstall } from './lib.js';
+import { T, norm, OKP, MAXLEN, EMO, emoSrc, emoNat, ls, device, admin, mine, addMine, fmtTime, api, postJson, chime, myVotes, sendVote, pref, chooseCountry, COUNTRIES, flagOf, countryName, enablePush, pushState, testPush, carText, colorOf, isIOS, isSafari, standalone, onInstallChange, promptInstall } from './lib.js';
 
 const fromUid = () => { const m = location.pathname.match(/^\/u\/([a-f0-9]{6,16})$/); return m ? m[1] : null; };
 const fromPath = () => { const p = norm(decodeURIComponent(location.pathname.slice(1))); return OKP.test(p) ? p : null; };
@@ -27,6 +27,8 @@ export default function App() {
   const [subs, setSubs] = useState(() => ls.get('pc_subs', {}));   // plate -> last seen message id
   const [home, setHome] = useState(null);
   const [toasts, setToasts] = useState([]);
+  const [country, setCountry] = useState(pref.country);
+  const [countryOpen, setCountryOpen] = useState(false);
   const [me, setMe] = useState({ nick: ls.get('pc_nick', null), uid: null, next: 0 });
   const [nickOpen, setNickOpen] = useState(false);
   useEffect(() => { api('/api/me?device=' + device).then(({ ok, d }) => { if (ok) { setMe({ nick: d.nick, uid: d.uid, next: d.next_change - d.now + Date.now() }); ls.set('pc_nick', d.nick); } }).catch(() => {}); }, []);
@@ -50,9 +52,11 @@ export default function App() {
 
   // One poll for the home list and for subscription alerts.
   const loadHome = useCallback(async () => {
-    const { ok, d } = await api('/api/recent?follow=' + encodeURIComponent(Object.keys(subsRef.current).join(','))).catch(() => ({}));
+    const { ok, d } = await api('/api/recent?follow=' + encodeURIComponent(Object.keys(subsRef.current).join(',')) + (pref.chosen ? '&country=' + pref.country : '')).catch(() => ({}));
     if (!ok) return;
     if (d.now) skew.current = d.now - Date.now();
+    if (!pref.chosen && d.country) { pref.country = d.country; setCountry(d.country); }
+    if (pref.chosen && d.country !== pref.country) return; // answer for a country the person has since switched away from
     setHome(d);
     for (const p of d.followed || []) {
       const seen = subsRef.current[p.plate] ?? 0, shown = notified.current[p.plate] ?? seen;
@@ -80,8 +84,9 @@ export default function App() {
   return <>
     {uid ? <Profile key={uid} uid={uid} go={go} toast={toast} myUid={me.uid} />
       : plate
-      ? <Chat key={plate} plate={plate} go={go} goUser={goUser} toast={toast} subs={subs} saveSubs={saveSubs} {...nickProps} />
-      : <Home go={go} toast={toast} home={home} subs={subs} ago={ago} {...nickProps} />}
+      ? <Chat key={plate} plate={plate} country={country} go={go} goUser={goUser} toast={toast} subs={subs} saveSubs={saveSubs} {...nickProps} />
+      : <Home go={go} toast={toast} home={home} subs={subs} ago={ago} country={country} openCountry={() => setCountryOpen(true)} {...nickProps} />}
+    {countryOpen && <CountrySheet current={country} close={() => setCountryOpen(false)} pick={c => { chooseCountry(c); setCountry(c); setHome(null); setCountryOpen(false); loadHome(); }} />}
     {nickOpen && <NickSheet me={me} setMe={setMe} close={() => setNickOpen(false)} toast={toast} goUser={id => { setNickOpen(false); goUser(id); }} />}
     <div className="toasts">{toasts.map(t =>
       <button key={t.id} className={'toast' + (t.alert ? ' alert' : '')} onClick={() => t.plate && go(t.plate)}>{t.text}</button>)}</div>
@@ -129,7 +134,7 @@ function CarSheet({ plate, car, setCar, close, toast }) {
   const models = make && MAKES[make] ? [...MAKES[make], OTHER] : make ? [OTHER] : [];
   const save = async clear => {
     setBusy(true);
-    const body = clear ? { plate, device } : { plate, device, make, model, year, color };
+    const body = clear ? { plate, device } : { plate, device, make, model, year, color, country: pref.country };
     const { ok, status, d } = await postJson('/api/car', body).catch(() => ({}));
     setBusy(false);
     if (status === 429) return toast(T.slow);
@@ -155,6 +160,22 @@ function CarSheet({ plate, car, setCar, close, toast }) {
       {car && <button type="button" className="ghost" onClick={() => save(true)} disabled={busy}>{T.carClear}</button>}
       <button type="button" className="ghost" onClick={close}>{T.cancel}</button>
     </form>
+  </div>;
+}
+
+
+function CountrySheet({ current, pick, close }) {
+  const [q, setQ] = useState('');
+  const f = q.trim().toLowerCase();
+  const list = f ? COUNTRIES.filter(c => c.name.toLowerCase().includes(f) || c.code.toLowerCase() === f) : COUNTRIES;
+  return <div className="sheet" onClick={close}>
+    <div className="card csheet" onClick={e => e.stopPropagation()}>
+      <h2>{T.countryTitle}</h2>
+      <p className="hint">{T.countryHint}</p>
+      <input className="nicki" value={q} onChange={e => setQ(e.target.value)} placeholder={T.countrySearch} />
+      <div className="clist">{list.map(c => <button key={c.code} className={'crow' + (c.code === current ? ' on' : '')} onClick={() => pick(c.code)}><span className="cf">{c.flag}</span><span className="cn">{c.name}</span><small>{c.code}</small></button>)}</div>
+      <button type="button" className="ghost" onClick={close}>{T.cancel}</button>
+    </div>
   </div>;
 }
 
@@ -275,7 +296,7 @@ function Votes({ plate, votes, big, onChange }) {
 
 function PlateRow({ p, ago, unread, go }) {
   return <div className={'row' + (unread ? ' new' : '')} role="button" tabIndex={0} onClick={() => go(p.plate)} onKeyDown={e => e.key === 'Enter' && go(p.plate)}>
-    <span className="chip">{p.plate}</span>
+    <span className="chip"><i className="fl">{flagOf(p.country)}</i>{p.plate}</span>
     <span className="n">{p.car && <span className="car1"><CarDot car={p.car} />{carText(p.car)}</span>}<span className="ago2">{T.msgs(p.n || 0)}{p.t ? ' · ' + ago(p.t) : ''}{unread && <span className="dot" />}</span></span>
     <Votes plate={p.plate} votes={p.votes} />
   </div>;
@@ -283,7 +304,7 @@ function PlateRow({ p, ago, unread, go }) {
 
 const hl = (plate, q) => { const i = q ? plate.indexOf(q) : -1; return i < 0 ? plate : <>{plate.slice(0, i)}<mark>{plate.slice(i, i + q.length)}</mark>{plate.slice(i + q.length)}</>; };
 
-function Home({ go, toast, home, subs, ago, nick, openNick }) {
+function Home({ go, toast, home, subs, ago, nick, openNick, country, openCountry }) {
   const [val, setVal] = useState('');
   const [busy, setBusy] = useState(false);
   const file = useRef(null);
@@ -293,7 +314,7 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
   useEffect(() => {
     if (!val) { setSug([]); return; }
     let dead = false;
-    const t = setTimeout(async () => { const { ok, d } = await api('/api/search?q=' + val).catch(() => ({})); if (!dead && ok) { setSug(d.plates); setHi(0); } }, 150);
+    const t = setTimeout(async () => { const { ok, d } = await api('/api/search?q=' + val + (country ? '&country=' + country : '')).catch(() => ({})); if (!dead && ok) { setSug(d.plates); setHi(0); } }, 150);
     return () => { dead = true; clearTimeout(t); };
   }, [val]);
   const exact = sug.some(p => p.plate === val);
@@ -331,13 +352,13 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
       <p className="lead">{T.lead}</p>
       <button className="nickb" onClick={openNick}>👤 {nick || T.anon} <span>✎ {nick ? T.nickTitle : T.nickSet}</span></button>
       <form className="find" onSubmit={submit} autoComplete="off">
-        <label className="plate"><b>Plate<br />#</b>
+        <div className="plate"><button type="button" className="cbtn" onClick={openCountry} aria-label={T.countryPick} title={country ? countryName(country) : T.countryPick}><span>{flagOf(country) || '🌐'}</span><small>{country || ''} ▾</small></button>
           <input value={val} onChange={e => { setVal(norm(e.target.value)); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onKeyDown={onKey}
-            inputMode="text" autoCapitalize="characters" spellCheck="false" maxLength={10} placeholder="A12345" aria-label={T.hint} role="combobox" aria-expanded={open && items.length > 0} aria-autocomplete="list" /></label>
+            inputMode="text" autoCapitalize="characters" spellCheck="false" maxLength={10} placeholder="A12345" aria-label={T.hint} role="combobox" aria-expanded={open && items.length > 0} aria-autocomplete="list" /></div>
         {open && val && <div className="ac" role="listbox">
           {items.map((p, i) => <button type="button" key={p.kind + p.plate} role="option" aria-selected={i === hi} className={'acrow' + (i === hi ? ' hi' : '') + (p.kind === 'new' ? ' new' : '')}
               onMouseDown={e => e.preventDefault()} onClick={() => pick(p.plate)} onMouseEnter={() => setHi(i)}>
-            <span className="chip">{p.kind === 'have' ? hl(p.plate, val) : p.plate}</span>
+            <span className="chip"><i className="fl">{flagOf(p.kind === 'have' ? p.country : country)}</i>{p.kind === 'have' ? hl(p.plate, val) : p.plate}</span>
             {p.kind === 'have' ? <><span className="n">{p.car && <CarDot car={p.car} />}{p.car ? carText(p.car) + ' · ' : ''}{T.msgs(p.n)}</span><span className="ago">{ago(p.t)}</span></> : <span className="n">{T.newChat('')}<b>→</b></span>}
           </button>)}
           {!items.length && <p className="acnone">{T.noMatch}</p>}
@@ -349,7 +370,7 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
     <main><div className="in gut list">
       {subList.length > 0 && <><h2>{T.subs}</h2><div className="rows">
         {subList.map(p => <PlateRow key={p.plate} p={p} ago={ago} go={go} unread={p.last > (subs[p.plate] ?? 0)} />)}</div></>}
-      <h2>{T.recent}</h2>
+      <h2>{T.recent}{country && <button className="h2c" onClick={openCountry}>{flagOf(country)} {countryName(country)} ▾</button>}</h2>
       {home && (home.plates.length
         ? <div className="rows">{home.plates.map(p => <PlateRow key={p.plate} p={p} ago={ago} go={go} unread={false} />)}</div>
         : <p className="hint">{T.none}</p>)}
@@ -359,10 +380,11 @@ function Home({ go, toast, home, subs, ago, nick, openNick }) {
   </>;
 }
 
-function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
+function Chat({ plate, country, go, goUser, toast, subs, saveSubs, nick, openNick }) {
   const [msgs, setMsgs] = useState([]);
   const [followers, setFollowers] = useState(null);
   const [car, setCar] = useState(undefined);
+  const [pc, setPc] = useState(null);
   const [votes, setVotes] = useState(null);
   const [carOpen, setCarOpen] = useState(false);
   const [hasOlder, setHasOlder] = useState(false);
@@ -380,7 +402,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
     (async () => {
       const { ok, d } = await api('/api/feed?plate=' + plate).catch(() => ({}));
       if (dead) return; if (!ok) return toast(T.err);
-      const m = d.messages || []; setMsgs(m); setFollowers(d.followers); setCar(d.car); setVotes(d.votes);
+      const m = d.messages || []; setMsgs(m); setFollowers(d.followers); setCar(d.car); setVotes(d.votes); setPc(d.country);
       last.current = m.length ? m[m.length - 1].id : 0; first.current = m.length ? m[0].id : 0; setHasOlder(m.length >= 50);
       markSeen(last.current);
     })();
@@ -435,7 +457,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
   };
 
   const send = async (kind, text, blob) => {
-    const fd = new FormData(); fd.append('plate', plate); fd.append('device', device); fd.append('kind', kind);
+    const fd = new FormData(); fd.append('plate', plate); fd.append('device', device); fd.append('kind', kind); if (pref.country) fd.append('country', pref.country);
     if (text) fd.append('text', text); if (blob) fd.append('file', blob, 'voice');
     const { ok, status, d } = await api('/api/post', { method: 'POST', body: fd }).catch(() => ({}));
     if (status === 429) { toast(T.slow); return false; }
@@ -460,7 +482,7 @@ function Chat({ plate, go, goUser, toast, subs, saveSubs, nick, openNick }) {
     <header className="gut chead"><div className="in">
       <div className="bar">
         <button className="back icon" onClick={() => go(null)} aria-label={T.back}>{Ico.back}</button>
-        <div className="plate mini"><b>#</b><span>{plate}</span></div>
+        <div className="plate mini"><b title={countryName(pc || country || '')}>{flagOf(pc || country) || '#'}</b><span>{plate}</span></div>
         <span className="acts"><button className="inst sm" onClick={share} aria-label={T.share}>{Ico.share}</button><Install compact toast={toast} />
         <button className={'fol' + (subbed ? ' on' : '')} onClick={toggleSub}>{subbed ? T.subbed + ' ✓' : T.sub}</button></span>
       </div>

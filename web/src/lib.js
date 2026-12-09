@@ -21,7 +21,7 @@ export const T = {
   newChat: p => 'Start a new chat ' + p, noMatch: 'No chats yet for this plate — start the first one',
   profMsgs: (n, p) => n + ' message' + (n == 1 ? '' : 's') + ' · ' + p + ' plate' + (p == 1 ? '' : 's'), profNone: 'Profile not found', myMsgs: 'My messages', profNote: 'All messages posted under this nickname. Anonymous messages are never linked to anyone.',
   nickWait: t => 'You can change it again ' + t, nickNow: 'You can change it once a day.',
-  thanks: 'Thanks', noThanks: 'No thanks', legal: 'Terms & privacy', mcpLink: 'MCP for AI agents', share: 'Share', copied: 'Link copied', shareText: p => 'Message the driver of #' + p + ' on Traffic.Chat', install: 'Install', later: 'Not now', installPitch: 'An icon on your home screen and notifications for the plates you follow.', installTitle: 'Install Traffic.Chat', installed: 'App installed', close: 'Got it',
+  thanks: 'Thanks', noThanks: 'No thanks', legal: 'Terms & privacy', mcpLink: 'MCP for AI agents', countryTitle: 'Country', countryHint: 'Latest activity shows plates from this country only.', countrySearch: 'Search country', countryPick: 'Change country', share: 'Share', copied: 'Link copied', shareText: p => 'Message the driver of #' + p + ' on Traffic.Chat', install: 'Install', later: 'Not now', installPitch: 'An icon on your home screen and notifications for the plates you follow.', installTitle: 'Install Traffic.Chat', installed: 'App installed', close: 'Got it',
   iosSteps: ['Tap the Share button at the bottom of Safari (square with an up arrow).', 'Scroll and choose “Add to Home Screen”.', 'Tap “Add”. The Traffic.Chat icon appears on your home screen.'],
   iosNotSafari: 'Open traffic.chat in Safari: on iPhone, apps can only be installed from Safari.',
   otherSteps: ['Open the browser menu (⋮ or ⋯).', 'Choose “Install app” or “Add to Home screen”.', 'Confirm. The Traffic.Chat icon appears with your other apps.'],
@@ -134,9 +134,20 @@ export async function testPush() {
 export const myVotes = ls.get('pc_votes', {});
 export async function sendVote(plate, v) {
   const cur = myVotes[plate] || 0, next = cur === v ? 0 : v;
-  const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plate, device, v: next }) }).then(r => r.json()).catch(() => null);
+  const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ plate, device, v: next, country: pref.country }) }).then(r => r.json()).catch(() => null);
   if (!r || !r.votes) return null;
   if (next) myVotes[plate] = next; else delete myVotes[plate];
   ls.set('pc_votes', myVotes);
   return r.votes;
 }
+
+// Countries: the selected country filters Latest activity and is attached to new plates.
+const CODES = 'AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW'.split(' ');
+const TOP = ['AE', 'SA', 'QA', 'KW', 'BH', 'OM'];
+let dn = null; try { dn = new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) {}
+export const countryName = c => { try { return (dn && dn.of(c)) || c; } catch (e) { return c; } };
+export const flagOf = c => /^[A-Z]{2}$/.test(c || '') ? String.fromCodePoint(...[...c].map(ch => 0x1f1e6 + ch.charCodeAt(0) - 65)) : '';
+export const COUNTRIES = [...TOP, ...CODES.filter(c => !TOP.includes(c)).sort((a, b) => countryName(a).localeCompare(countryName(b)))].map(c => ({ code: c, name: countryName(c), flag: flagOf(c) }));
+const saved = ls.get('pc_country', null);
+export const pref = { country: /^[A-Z]{2}$/.test(saved || '') ? saved : null, chosen: /^[A-Z]{2}$/.test(saved || '') };
+export const chooseCountry = c => { pref.country = c; pref.chosen = true; ls.set('pc_country', c); };
