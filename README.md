@@ -31,6 +31,7 @@ In every table the `plate` column holds the chat key `<CC>:<PLATE>`, for example
 You need Node 20+ and a Cloudflare account.
 
 ```sh
+git clone https://github.com/cloud-ua/Traffic.Chat.git && cd Traffic.Chat
 npm install -g wrangler
 wrangler d1 create platechat                 # put the id into wrangler.jsonc
 wrangler kv namespace create platechat-media # put the id into wrangler.jsonc
