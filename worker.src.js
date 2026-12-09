@@ -277,9 +277,9 @@ async function search(env, url, req) {
   const country = cc(url.searchParams.get("country")) || geoOf(req);
   const q = norm(url.searchParams.get("q")).slice(0, 10);
   if (!q) return json({ q, plates: [] });
-  const { results } = await env.DB.prepare("SELECT a.plate, SUM(a.msg) n, MAX(a.t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) a WHERE substr(a.plate, 4) LIKE ? GROUP BY a.plate ORDER BY (a.plate LIKE ?) DESC, (substr(a.plate, 4) = ?) DESC, (substr(a.plate, 4) LIKE ?) DESC, t DESC LIMIT 8")
-    .bind("%" + q + "%", country + ":%", q, q + "%").all();
-  return json({ q, plates: await attachCars(env, results), now: Date.now() });
+  const { results } = await env.DB.prepare("SELECT a.plate, SUM(a.msg) n, MAX(a.t) t FROM (SELECT plate, created_at AS t, 1 AS msg, id FROM messages WHERE hidden=0 UNION ALL SELECT plate, created_at AS t, 0 AS msg, NULL AS id FROM votes) a WHERE a.plate LIKE ? AND substr(a.plate, 4) LIKE ? GROUP BY a.plate ORDER BY (substr(a.plate, 4) = ?) DESC, (substr(a.plate, 4) LIKE ?) DESC, t DESC LIMIT 8")
+    .bind(country + ":%", "%" + q + "%", q, q + "%").all();
+  return json({ q, country, plates: await attachCars(env, results), now: Date.now() });
 }
 
 async function user(env, url) {
@@ -358,13 +358,14 @@ AI assistants and local models may read messages and post text messages on behal
 ## MCP server
 
 - Endpoint: ${SITE}/mcp (MCP Streamable HTTP, JSON responses, no auth)
+- Every tool that takes a plate also takes "country"; search_plates and recent_activity take "country" as a filter.
 - Tools: search_plates, get_messages, recent_activity, get_car, post_message, subscribe_plate, get_updates, list_subscriptions, unsubscribe_plate
 - Following plates: subscribe_plate returns a token (tc_…). Keep it. get_updates(token) returns new messages on all followed plates since your last call; or pass webhook_url to have each new message POSTed to you as {"event":"message","plate","message"}.
 - Example client config: {"mcpServers": {"traffic-chat": {"type": "http", "url": "${SITE}/mcp"}}}
 
 ## REST API (JSON, no auth)
 
-- [Search plates](${SITE}/api/search?q=123): GET /api/search?q=<part of plate> — plates with messages matching the fragment, with message count, last message time (ms) and car details
+- [Search plates](${SITE}/api/search?q=123&country=AE): GET /api/search?q=<part of plate>&country=<CC> — plates of that country matching the fragment (the search never crosses countries; without country the caller's IP country is used), with message count, last message time (ms) and car details
 - [Messages for a plate](${SITE}/api/feed?plate=A12345&country=AE): GET /api/feed?plate=<PLATE>&country=<CC> — up to 50 latest messages (oldest first), follower count and car details. Older: &before=<message id>
 - [Latest activity](${SITE}/api/recent?country=AE): GET /api/recent?country=<CC> — plates of one country with the most recent messages
 - Follow a plate: POST /api/agent/subscribe with JSON {"plate":"A12345","country":"AE","token":"tc_… (optional)","webhook_url":"https://… (optional)"} → {"token"}
@@ -494,7 +495,7 @@ async function notifyAgents(env, plate, m) {
 }
 
 const MCP_TOOLS = [
-  { name: "search_plates", description: "Find plates that already have messages, by any part of the plate number (e.g. just the digits). Returns plate, message count, last message time and car details.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Part of a plate, e.g. 12345 or A123" }, country: { type: "string", description: "Optional ISO country code to search within" } }, required: ["query"] } },
+  { name: "search_plates", description: "Find plates that already have messages, by any part of the plate number (e.g. just the digits). Pass country to search inside one country, as the app does; without it all countries are searched. Returns plate, country, message count, last message time and car details.", inputSchema: { type: "object", properties: { query: { type: "string", description: "Part of a plate, e.g. 12345 or A123" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code to search within, e.g. AE" } }, required: ["query"] } },
   { name: "get_messages", description: "Get the latest messages left for a car plate, oldest first, plus the car's make/model/year/colour if known.", inputSchema: { type: "object", properties: { plate: { type: "string", description: "Plate without spaces, letters then digits, e.g. A12345" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." }, limit: { type: "integer", minimum: 1, maximum: 50, default: 20 } }, required: ["plate"] } },
   { name: "recent_activity", description: "List plates with the most recent messages. Optionally only plates of one country.", inputSchema: { type: "object", properties: { country: { type: "string", description: "ISO 3166-1 alpha-2 country code, e.g. AE, SA, DE" } } } },
   { name: "get_car", description: "Get the car details (make, model, year, colour) people attached to a plate.", inputSchema: { type: "object", properties: { plate: { type: "string" }, country: { type: "string", description: "ISO 3166-1 alpha-2 country code of the plate, e.g. AE. Ask the user if unknown." } }, required: ["plate"] } },

@@ -212,3 +212,9 @@ form.find{position:relative}
 .crow small{color:var(--mute)}
 .crow.on{background:var(--bg);font-weight:600}
 .row .ago2{white-space:normal}
+.cbtn{justify-content:center;align-items:center;min-width:58px;padding:0}
+.cbtn span{font-size:30px;line-height:1;display:block}
+.crow{grid-template-columns:auto minmax(0,1fr)}
+.plate input::placeholder{letter-spacing:.02em}
+.plate .cbtn span{flex:none;width:auto;padding:0;overflow:visible;letter-spacing:0;font:30px/1 system-ui,sans-serif;text-transform:none}
+.plate input::placeholder{text-transform:none}

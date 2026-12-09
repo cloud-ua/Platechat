@@ -173,7 +173,7 @@ function CountrySheet({ current, pick, close }) {
       <h2>{T.countryTitle}</h2>
       <p className="hint">{T.countryHint}</p>
       <input className="nicki" value={q} onChange={e => setQ(e.target.value)} placeholder={T.countrySearch} />
-      <div className="clist">{list.map(c => <button key={c.code} className={'crow' + (c.code === current ? ' on' : '')} onClick={() => pick(c.code)}><span className="cf">{c.flag}</span><span className="cn">{c.name}</span><small>{c.code}</small></button>)}</div>
+      <div className="clist">{list.map(c => <button key={c.code} className={'crow' + (c.code === current ? ' on' : '')} onClick={() => pick(c.code)}><span className="cf">{c.flag}</span><span className="cn">{c.name}</span></button>)}</div>
       <button type="button" className="ghost" onClick={close}>{T.cancel}</button>
     </div>
   </div>;
@@ -353,9 +353,9 @@ function Home({ go, toast, home, subs, ago, nick, openNick, country, openCountry
       <p className="lead">{T.lead}</p>
       <button className="nickb" onClick={openNick}>👤 {nick || T.anon} <span>✎ {nick ? T.nickTitle : T.nickSet}</span></button>
       <form className="find" onSubmit={submit} autoComplete="off">
-        <div className="plate"><button type="button" className="cbtn" onClick={openCountry} aria-label={T.countryPick} title={country ? countryName(country) : T.countryPick}><span>{flagOf(country) || '🌐'}</span><small>{country || ''} ▾</small></button>
+        <div className="plate"><button type="button" className="cbtn" onClick={openCountry} aria-label={T.countryPick} title={country ? countryName(country) : T.countryPick}><span>{flagOf(country) || '🌐'}</span></button>
           <input value={val} onChange={e => { setVal(norm(e.target.value)); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} onKeyDown={onKey}
-            inputMode="text" autoCapitalize="characters" spellCheck="false" maxLength={10} placeholder="A12345" aria-label={T.hint} role="combobox" aria-expanded={open && items.length > 0} aria-autocomplete="list" /></div>
+            inputMode="text" autoCapitalize="characters" spellCheck="false" maxLength={10} placeholder="Plate #" aria-label={T.hint} role="combobox" aria-expanded={open && items.length > 0} aria-autocomplete="list" /></div>
         {open && val && <div className="ac" role="listbox">
           {items.map((p, i) => <button type="button" key={p.kind + p.pid} role="option" aria-selected={i === hi} className={'acrow' + (i === hi ? ' hi' : '') + (p.kind === 'new' ? ' new' : '')}
               onMouseDown={e => e.preventDefault()} onClick={() => pick(p.pid)} onMouseEnter={() => setHi(i)}>
